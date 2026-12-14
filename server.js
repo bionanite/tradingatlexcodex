@@ -9,7 +9,7 @@ import {arenas} from './public/arenas.js'
 const files=new Map([
   ['/', ['text/html',readFileSync('public/index.html')]],
   ['/style.css',['text/css',readFileSync('public/style.css')]],
-  ...['app','start','arenas'].map(name=>['/'+name+'.js',['text/javascript',readFileSync('public/'+name+'.js')]])
+  ...['app','start','arenas','money'].map(name=>['/'+name+'.js',['text/javascript',readFileSync('public/'+name+'.js')]])
 ])
 
 function prepare(manifest,book){
@@ -42,7 +42,7 @@ function prepare(manifest,book){
       curve:points.map(p=>book.readDoubleLE(p+2)),last:decode(book,points.at(-1)),recent:recent.slice(0,10)}
   }
   const json=Buffer.from(JSON.stringify(manifest))
-  return {json,zipped:gzipSync(json),round,agent}
+  return {json,zipped:gzipSync(json),round,agent,source:{manifest,book}}
 }
 
 // The CLI owns one optional on-disk replay. HTTP requests never write to disk.
@@ -64,27 +64,45 @@ function generate(arena){
   }).then(({manifest,bytes})=>prepare(manifest,Buffer.from(bytes)))
 }
 
-// Serialize cold builds, share concurrent requests and keep recent games responsive.
-const cache=new Map(),pending=new Map()
-let queue=Promise.resolve()
-function getReplay(arena){
-  if(cache.has(arena)){
-    const hit=cache.get(arena)
-    cache.delete(arena)
-    cache.set(arena,hit)
-    return hit
-  }
-  if(!pending.has(arena)){
-    const job=queue.then(()=>generate(arena)).then(result=>{
-      cache.set(arena,result)
-      if(cache.size>3)cache.delete(cache.keys().next().value)
-      return result
-    }).finally(()=>pending.delete(arena))
-    pending.set(arena,job)
-    queue=job.then(()=>{},()=>{})
-  }
-  return pending.get(arena)
+async function evaluate(arena){
+  const game=await replays.get(arena)
+  const result=await new Promise((resolve,reject)=>{
+    // Structured clone gives the worker a private copy. Never transfer the
+    // replay buffer: it must remain readable while analysis is running.
+    const worker=new Worker(new URL('./report-worker.js',import.meta.url),{workerData:game.source})
+    worker.once('error',reject)
+    worker.once('exit',code=>reject(Error('Report worker exited before delivery: '+code)))
+    worker.once('message',resolve)
+  })
+  const json=Buffer.from(JSON.stringify(result))
+  return {json,zipped:gzipSync(json)}
 }
+
+// Separate queues so report work cannot hold up a replay cache hit or build.
+function bounded(build){
+  const cache=new Map(),pending=new Map()
+  let queue=Promise.resolve()
+  function get(arena){
+    if(cache.has(arena)){
+      const hit=cache.get(arena)
+      cache.delete(arena)
+      cache.set(arena,hit)
+      return hit
+    }
+    if(!pending.has(arena)){
+      const job=queue.then(()=>build(arena)).then(result=>{
+        cache.set(arena,result)
+        if(cache.size>3)cache.delete(cache.keys().next().value)
+        return result
+      }).finally(()=>pending.delete(arena))
+      pending.set(arena,job)
+      queue=job.then(()=>{},()=>{})
+    }
+    return pending.get(arena)
+  }
+  return {get,status:arena=>cache.has(arena)?'hit':pending.has(arena)?'pending':'miss'}
+}
+const replays=bounded(generate),reports=bounded(evaluate)
 
 async function handle(req,res){
   const url=new URL(req.url,'http://localhost')
@@ -102,13 +120,14 @@ async function handle(req,res){
   }
   const round=path.match(/^\/round\/(\d+)$/),agent=path.match(/^\/agent\/(\d+)\/(\d+)$/)
   const r=Number(round?.[1]??agent?.[2])
-  if(path!=='/replay'&&(!(r>=1&&r<=1000)||(agent&&+agent[1]>=1000))){
+  if(path!=='/replay'&&path!=='/report'&&(!(r>=1&&r<=1000)||(agent&&+agent[1]>=1000))){
     res.writeHead(404)
     return res.end()
   }
   res.setHeader('Content-Type','application/json; charset=utf-8')
-  res.setHeader('X-Atlas-Cache',cache.has(arena)?'hit':pending.has(arena)?'pending':'miss')
-  const game=await getReplay(arena)
+  const store=path==='/report'?reports:replays
+  res.setHeader('X-Atlas-Cache',store.status(arena))
+  const game=await store.get(arena)
   if(round)return res.end(JSON.stringify(game.round(r)))
   if(agent)return res.end(JSON.stringify(game.agent(+agent[1],r)))
   if(/gzip/.test(req.headers['accept-encoding'])){

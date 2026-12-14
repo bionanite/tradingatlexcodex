@@ -14,7 +14,7 @@ globalThis.fetch=async path=>{
 }
 const html=await (await fetch('/')).text()
 assert.match(html,/Trading Atlas/)
-for(const asset of ['/style.css','/app.js','/start.js','/arenas.js']){
+for(const asset of ['/style.css','/app.js','/start.js','/arenas.js','/money.js']){
   assert.equal(await (await fetch(asset)).text(),readFileSync('public'+asset,'utf8'))
 }
 assert.match(html,/<form id="picker" method="get" action="\/"/)
@@ -29,6 +29,7 @@ assert.equal((await repeat.json()).champion,book.champion)
 console.log(id,book.agents[book.champion].name,book.rounds.at(-1).total,book.maxDrift,response.headers.get('x-atlas-cache'))
 assert.equal(book.agents.length,1000)
 assert.deepEqual(book.strategyFreeze.fingerprints,book.agents.map(fingerprint))
+const analysis=fetch('/report'+query).then(res=>res.json())
 const adaptive=book.agents.findIndex(a=>a.type==='Adaptive')
 assert.ok(adaptive>=0)
 for(const round of [1,1000]){
@@ -103,6 +104,7 @@ for(const [key,value] of [['gross',last.gross],['net',last.gross-last.cost-last.
 console.log('HTTP verified all 1,000 rounds and',fills,'fills')
 
 class Element {
+  value=''
   dataset={}
   style={setProperty(){}}
   classList={toggle(){},add(){},remove(){}}
@@ -124,7 +126,9 @@ globalThis.document={
   addEventListener(type,fn){this[type]=fn}
 }
 globalThis.localStorage={setItem(k,v){this[k]=v}}
-globalThis.location={search:''}
+globalThis.location={search:'',hash:''}
+let route
+globalThis.addEventListener=(event,fn)=>{if(event==='hashchange')route=fn}
 elements.picker.elements={arena:{value:'all'}}
 await import('./public/app.js?picker')
 assert.equal(elements.chosen.textContent,'Whole market')
@@ -177,4 +181,29 @@ for(const r of [1,1000]){
   assert.match(elements.event.innerHTML,r===1?/No elimination/:/Tournament champion/)
 }
 assert.ok(elements.event.innerHTML.includes(book.agents[book.champion].name))
+const report=await analysis
+assert.equal(report.board.length,1000)
+assert.equal(report.pool.total,last.total)
+assert.equal(report.champion,book.champion)
+for(const row of report.board)assert.ok(Math.abs(accounts[row.id].net-row.net)<1e-6)
+const cached=await fetch('/report'+query)
+assert.equal(cached.headers.get('x-atlas-cache'),'hit')
+assert.deepEqual(await cached.json(),report)
+location.hash='#money'
+route()
+for(let n=0;n<300&&!elements.dots?.innerHTML;n++)await new Promise(resolve=>setTimeout(resolve,10))
+assert.ok(elements.money.innerHTML.includes(report.verdict))
+assert.equal(elements.dots.innerHTML.match(/<circle /g).length,1000)
+assert.equal(elements.traders.innerHTML.match(/<tr /g).length,1000)
+elements.traderSearch.value=book.agents[report.board[0].id].name
+elements.traderSearch.oninput()
+assert.equal(elements.traders.innerHTML.match(/<tr /g).length,1)
+await inspect(report.board[0].id)
+assert.match(elements.agentResults.innerHTML,/Final trading rank #1 /)
+assert.match(elements.agentResults.innerHTML,/Standalone · Jul/)
+modal.close()
+location.hash='#replay'
+route()
+assert.equal(elements.playback.hidden,false)
+console.log('HTTP report verified',report.verdict,'with',report.groups[0].test.median,'top median')
 console.log('Client logic verified with simulated DOM')

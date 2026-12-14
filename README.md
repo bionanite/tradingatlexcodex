@@ -43,6 +43,44 @@ The CLI prints individual fills, total cost components, counts of profitable age
 
 While serving, run `node verify.js` for the whole market or `node verify.js TSLA` for a specific arena in another terminal with the same PORT. This checks the HTML and assets, walks all rounds and fills over HTTP, verifies balances and cache reuse, and runs the picker and replay against a simulated DOM. It does not evaluate CSS or render pixels.
 
+## Did they make money?
+
+Choose **Did they make money?** above the replay, or open [the whole-market report](http://127.0.0.1:3000/?arena=all#money) or [the BTC report](http://127.0.0.1:3000/?arena=BTC#money). The view shows final results even if the replay is paused early. Search by name, symbol or family. Click a row, a featured agent or a scatter point for details. The chart highlights the top 100 selected in January–June.
+
+```sh
+npm run report
+npm run report -- --arena BTC
+npm run report -- my-seed --arena stocks
+```
+
+The CLI uses the default seed unless one is supplied. It builds in memory without replacing a saved tournament. The HTTP report at `/report?arena=BTC` uses the same locked profiles and seed as the served replay. An agent dialog loads the report on demand and labels final statistics separately from the current replay round. A worker thread computes reports from a private replay copy. The replay and report caches each keep three arenas in memory, with least-recently-used eviction, separate job queues and shared work for simultaneous requests for one arena. No report files are written.
+
+### Survival and trading profit
+
+The **champion** survives all 1,000 rounds. The **best trader** has the highest net trading profit in USDT among everyone, including eliminated agents. Ties retain the lower numeric ID. Rounds survived exclude the elimination round. Profit includes the trading results of that round and any forced exit costs. Final balances include inherited capital, which can dominate the champion’s equity.
+
+- Net trading profit is the final mark or pre-transfer estate less 1,000 USDT, inherited principal and any bad-debt relief. Gross adds execution costs and financing back. Profits earned while trading inherited capital still count.
+- The board also compounds each round’s pre-transfer equity divided by opening equity, then subtracts one from the product. A zero balance after bankruptcy gives a total loss. The calculation excludes incoming gifts from that round’s growth and includes them in the next round’s starting balance. A trader can make money in USDT despite a negative compounded percentage if gains occur when the account is larger.
+- These are descriptive tournament results. No rank or evaluation is sent back to trading or elimination. The Part 1 JSON manifest and binary book hashes for whole market and BTC are pinned in `report.test.js` and tested before and after analysis.
+
+### Standalone selection and test
+
+All 1,000 locked strategies start again with separate 1,000 USDT accounts. They share the arena’s price clock, order logic, impact, spread, fees, financing and portfolio maintenance rules. There are no deaths, transfers or idle penalties. A bankrupt account stays at zero. Evaluation continues beyond the tournament’s 1,000 rounds through the last cached bars on December 14, 2026, including any final marks after the last common decision.
+
+The fixed selection period starts January 1. The boundary is **July 1, 2026 at 00:00 UTC**, after the last completed June bar and before July opening orders. If the boundary lies between price updates, its mark includes elapsed financing through midnight. Open positions and the original decision cadence carry straight through. Selection return is boundary equity divided by 1,000 minus one. Test return is final equity divided by boundary equity minus one. An account already at zero at the split has zero further change and is counted as a non-positive 0% test return.
+
+The top 100, middle 800 and bottom 100 are formed solely by descending standalone selection returns, using numeric ID to break ties. Means and medians weight strategies equally. The positive share counts strictly positive net test returns. Spearman correlation uses average ranks for ties over the entire field. An undefined correlation cannot pass.
+
+**Held up** requires every check below on unrounded values. Otherwise the verdict is **Did not hold up**.
+
+1. The top 100 median test return exceeds zero after costs.
+2. It exceeds the median test return for all 1,000 accounts.
+3. Spearman rank correlation between selection and test returns is positive and at least 0.1.
+
+The test benchmarks are cash earning 0% and a 1,000 USDT equal-weight basket. Each instrument gets the same cash budget including spread, impact and fees at its first available July open. The basket holds to the final mark without rebalancing or an exit charge. The benchmarks provide context and are not additional verdict checks.
+
+With 1,000 strategies some will look good by luck alone. The split tests persistence within one short market regime. The strategies can share signals and exposures, and their results are not independent bets. Tournament calendars differ between arenas. A past paper replay is neither real trading nor financial advice.
+
 ## Parameters chosen before the 2026 run
 
 These ranges were set before running the carry engine. The old one-hour round trip cost roughly 6 basis points, often too much for the signal to cover. Over days the typical absolute move can be many times larger. A larger move alone creates no predictive edge. No range was selected using the new replay.

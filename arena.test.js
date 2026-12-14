@@ -80,8 +80,8 @@ for(const arena of ['all','BTC','TSLA','commodities']){
 
 test('invalid and duplicate arenas fail in the CLI and HTTP service',async t=>{
   const invalid=['','btc','BTC ','../BTC','BTC/../../','unknown','constructor','__proto__','all,BTC']
-  for(const id of invalid){
-    const result=spawnSync(process.execPath,['tournament.js','--arena',id],{encoding:'utf8'})
+  for(const cli of ['tournament.js','report-cli.js'])for(const id of invalid){
+    const result=spawnSync(process.execPath,[cli,'--arena',id],{encoding:'utf8'})
     assert.equal(result.status,1)
     assert.match(result.stderr,/Invalid arena/)
   }
@@ -91,11 +91,13 @@ test('invalid and duplicate arenas fail in the CLI and HTTP service',async t=>{
   const [out]=await once(child.stdout,'data')
   const base=out.toString().trim().split(' ').at(-1)
   for(const id of invalid){
-    for(const route of ['/','/replay','/round/1','/agent/1/2']){
+    for(const route of ['/','/report','/replay','/round/1','/agent/1/2']){
       assert.equal((await fetch(base+route+'?arena='+encodeURIComponent(id))).status,400)
     }
   }
   assert.equal((await fetch(base+'/replay?arena=BTC&arena=ETH')).status,400)
+  assert.equal((await fetch(base+'/report?arena=BTC&arena=ETH')).status,400)
+  assert.equal(spawnSync(process.execPath,['report-cli.js','--arena','BTC','--arena','ETH']).status,1)
 })
 
 test('exact idle ties resolve by cumulative trading profit then numeric ID',()=>{

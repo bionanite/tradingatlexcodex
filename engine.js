@@ -33,6 +33,7 @@ export function windows(markets,n){
     result.push({time,end,bars})
     if(result.length===n)return result
   }
+  if(n===Infinity)return result
   throw Error('Insufficient common bars')
 }
 export function fill(m,mid,qty,volume){
@@ -46,7 +47,7 @@ import {account,advance,rebalance,liquidate,score,compareRisk} from './portfolio
 
 // Group simultaneous prints so a portfolio never sees a partially updated market.
 // At a shared timestamp the prior close precedes the new open.
-function clock(markets){
+export function clock(markets){
   const cursors=markets.map(m=>m.bars.findIndex(b=>b.t>=start))
   let prices=markets.map((m,i)=>m.bars[cursors[i]-1].c)
   let volumes=markets.map((m,i)=>m.bars[cursors[i]-1].v)
@@ -78,7 +79,7 @@ function clock(markets){
         if(!isOpen)volumes[i]=b.v
         else if(b===bars[i])order.add(i)
       }
-      return {time,seconds,prices,previous,volumes,updated:updates,order:order.size?order:null,final:time===end}
+      return {time,isOpen,seconds,prices,previous,volumes,updated:updates,order:order.size?order:null,final:time===end}
     })
   }
 }

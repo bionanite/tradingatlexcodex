@@ -1,3 +1,4 @@
+import {renderReport,agentMetrics} from './money.js'
 import {launch} from './start.js'
 const $=id=>document.getElementById(id)
 const paths={
@@ -34,6 +35,28 @@ const load=async path=>{
   return res.json()
 }
 const {rounds,agents,symbols}=await load('/replay')
+let reportPromise,rendered=false
+function getReport(){
+  reportPromise??=load('/report').catch(error=>{reportPromise=null;throw error})
+  return reportPromise
+}
+function route(){
+  const analysis=location.hash==='#money'
+  $('money').hidden=!analysis
+  $('playback').hidden=analysis
+  $('moneyLink').ariaCurrent=analysis?'page':'false'
+  $('replayLink').ariaCurrent=analysis?'false':'page'
+  if(!analysis)return
+  pause()
+  if(rendered)return
+  $('money').innerHTML='<div class="reportLoading" role="status"><div class="spinner"></div><h2>Testing 1,000 strategies</h2><p>Replaying January through December with no eliminations. You can return to the replay while this runs.</p></div>'
+  getReport().then(report=>{
+    if(!rendered){renderReport(report,agents);rendered=true}
+  }).catch(()=>{
+    $('money').innerHTML='<div class="reportLoading" role="alert">Report unavailable. <button id="retryReport">Retry</button></div>'
+    $('retryReport').onclick=route
+  })
+}
 const N=rounds.length, deaths=[],inherited=[0]
 rounds.forEach(({death,share},i)=>{
   if(death)deaths[death.id]=i+1
@@ -215,14 +238,16 @@ document.addEventListener('click',async e=>{
   if(!target||!round)return
   const id=+target.dataset.id,a=agents[id]
   show('<p>Loading history…</p>')
-  const {curve,recent,last,fingerprint}=await load('/agent/'+id+'/'+round)
+  const at=location.hash==='#money'?N:round
+  const {curve,recent,last,fingerprint}=await load('/agent/'+id+'/'+at)
   if(!modal.open)return
-  const dead=deaths[id]<=round,stop=curve.length,d=rounds[stop-1]
+  const dead=deaths[id]<=at,stop=curve.length,d=rounds[stop-1]
   const gifts=inherited[stop-Number(dead)]
   const trades=recent.map(t=>[t.round,symbols[t.i].sym,side(t.qty),Math.abs(t.qty).toPrecision(5),price(t.price),action(t.reason)])
   const holdings=last.positions.map(([i,q])=>[symbols[i].sym,q>0?'Long':'Short',Math.abs(q).toPrecision(5),price(d.prices[i]),money(q*d.prices[i])])
   const cash=last.equity-last.positions.reduce((sum,[i,q])=>sum+q*d.prices[i],0)
-  show(`<h1>${a.name}</h1><p>Agent #${id}</p><b class="${dead?'down':'up'}">${dead?'Out · Round '+stop+' · '+cause(d.death)+' · '+pct(d.death.trailing)+' trailing':round===N?'Champion':'Alive · Rank '+(ranked.findIndex(r=>r.id===id)+1)}</b>
+  show(`<h1>${a.name}</h1><p>Agent #${id}</p><b class="${dead?'down':'up'}">${dead?'Out · Round '+stop+' · '+cause(d.death)+' · '+pct(d.death.trailing)+' trailing':at===N?'Champion':'Alive · Rank '+(ranked.findIndex(r=>r.id===id)+1)}</b>
+    <section id="agentResults" class="agentResults" aria-live="polite">Calculating final trading rank and standalone returns…</section>
     <section class="locked">
       <div class="lockNote">${icon('lock',16)}Strategy locked at start</div>
       <h3>${a.type}${a.mode?' · '+a.mode:''}</h3>
@@ -242,7 +267,13 @@ document.addEventListener('click',async e=>{
     ${holdings.length?`<div class="tradeTable">${table(['Asset','Side','Size','Mark','Value'],holdings)}</div>`:dead?'<p>Flat after liquidation</p>':'<p>No open positions</p>'}
     ${!dead?stat('Cash balance',money(cash)):''}
     <h3>Recent trades</h3><div class="tradeTable">${trades.length?table(['Rd','Asset','Side','Size','Fill','Reason'],trades):'<p>No fills yet</p>'}</div>`)
+  const results=$('agentResults')
+  getReport().then(r=>{
+    results.innerHTML=agentMetrics(r.board.find(a=>a.id===id))
+  }).catch(()=>{results.textContent='Report unavailable. Open the money view to retry.'})
 })
 pause()
 await go(1)
+globalThis.addEventListener?.('hashchange',route)
+route()
 })

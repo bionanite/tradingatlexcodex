@@ -70,12 +70,16 @@ function maintenance(a,event,ctx){
   if(a.called&&a.positions.size)liquidate(a,'margin',event,ctx)
 }
 
+export function financing(a,seconds){
+  return (Math.max(0,-a.cash)*.08+a.short*.05)*seconds/(365*86400)
+}
+
 // Advance every market event, including updates between tournament decisions.
 // Resolve the preceding interval before observing the new price.
 export function advance(a,event,ctx){
   if(a.bankrupt)return
   if(a.positions.size){
-    const interest=(Math.max(0,-a.cash)*.08+a.short*.05)*event.seconds/(365*86400)
+    const interest=financing(a,event.seconds)
     a.cash-=interest
     a.finance+=interest
     ctx.ledger.finance+=interest

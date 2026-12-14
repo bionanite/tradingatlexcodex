@@ -54,6 +54,12 @@
 <a href="/">Choose another arena</a></section>
 <div id="game" hidden>
 <div class="arenaBar"><strong id="arenaName"></strong><span class="muted" id="arenaClock"></span><a href="/">Change arena <span data-icon="arrow"></span></a></div>
+<div class="viewSwitch" aria-label="Arena views">
+<a id="replayLink" href="#replay">Tournament replay</a>
+<a id="moneyLink" href="#money"><span data-icon="pulse"></span>Did they make money?</a>
+</div>
+<section id="money" hidden aria-label="Did they make money?"></section>
+<div id="playback">
 <section class="player">
 <div class="transport">
 <div class="round">Round <strong id="number">—</strong> <small>/ 1,000</small></div>
@@ -93,6 +99,7 @@
 </section>
 </div>
 </div>
+</div>
 <footer>Trading Atlas &nbsp; / &nbsp; 2026 simulation · All values in USDT <span>Historical prices · No real orders · Not financial advice</span></footer>
 </main>
 <dialog id="modal"><button id="close" class="square" aria-label="Close" data-icon="close"></button><div id="content"></div></dialog>
@@ -105,6 +112,8 @@
 <p>We compound round returns after costs and financing, before inheritance, over the latest 24 rounds or all rounds so far. Bankrupt agents go first, oldest bankruptcy first. Next come idle agents averaging less than 10% gross exposure, least exposed first. Otherwise the lowest trailing return loses. Ties go to the lowest cumulative trading profit, then the lowest numeric ID.</p>
 <h3>Strategy locked at start</h3>
 <p>Each agent keeps the same family, markets, 3–20 day lookback, review schedule, no-trade band and leverage limit. Adaptive picks trend-following or mean-reversion once from closed December bars. Session gives missing hours a zero score. Positions can change with prices. The engine checks every strategy fingerprint before releasing the replay.</p>
+<h3>Did they make money?</h3>
+<p>Trading rank uses final net trading profit in USDT, excluding transfers. The separate test gives every strategy its own 1,000 USDT, carries positions through July 1 and checks whether the January–June leaders held up through December. Neither ranking affects the game.</p>
 <h3>One arena per tournament</h3>
 <p>Agents only see and trade the selected instruments. Whole market and classes use all 13 families. A single instrument uses Trend, Momentum, Reversion, Breakout, Session, Contrarian and Adaptive. Rotation, Pairs, Parity, Volatility, Volume and Defensive rely on comparing instruments and sit out.</p>
 <h3>Round clock</h3>

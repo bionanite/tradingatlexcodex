@@ -210,3 +210,69 @@ a:hover{text-decoration:underline}
 .runnerUp{margin-top:14px;color:var(--muted);font-size:12px;line-height:1.6}
 .runnerUp button{display:inline;color:var(--accent)}
 .eventStats{flex-wrap:wrap;row-gap:10px}
+
+/* Results and standalone evaluation */
+.viewSwitch{display:inline-flex;margin-top:20px;padding:4px;border:1px solid var(--border);background:var(--panel);border-radius:12px}
+.viewSwitch a{padding:10px 18px;border-radius:9px;font-weight:600;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:8px}
+.viewSwitch a:hover{color:var(--text);text-decoration:none}
+.viewSwitch [aria-current=page]{background:var(--soft);color:var(--text)}
+.viewSwitch #moneyLink{color:var(--accent)}
+.viewSwitch #moneyLink[aria-current=page]{background:color-mix(in srgb,var(--accent) 14%,var(--panel))}
+.reportLoading{padding:12vh 0;max-width:430px;text-align:center;margin:auto}
+.reportLoading h2,.reportLoading button{justify-content:center;margin:auto}
+#money{display:grid;gap:18px;grid-template-columns:minmax(0,1fr);padding-bottom:20px}
+.reportIntro{padding:26px 0 3px;max-width:970px}
+.reportIntro h1{font-size:clamp(26px,3.2vw,42px);line-height:1.12;letter-spacing:-.04em;margin:10px 0 0}
+.reportIntro p{font-size:16px;max-width:760px;margin:12px 0 0}
+.metrics,.splitCards,.filters,.check{display:grid;gap:18px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.metrics small,.metrics strong{display:block}
+.metrics small{font-size:13px}
+.metrics strong{font-size:clamp(18px,2vw,25px);margin-top:6px;letter-spacing:-.04em}
+.poolSummary .metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:24px}
+.poolSummary p{padding-top:15px;border-top:1px solid var(--border);margin:20px 0 0}
+.poolSummary p b{color:var(--text)}
+.featured{background:linear-gradient(125deg,color-mix(in srgb,var(--accent) 9%,var(--panel)),var(--panel))}
+.featured button{font-size:23px;letter-spacing:-.03em;margin:10px 0 0;text-align:left}
+.featured p{margin:4px 0 18px}
+.agentResults{margin:16px 0;padding:14px 0;border-block:1px solid var(--border)}
+.agentResults .metrics{margin-top:12px}.agentResults strong{font-size:18px}
+.agentResults .label{line-height:1.5}
+#matchCount{margin-left:auto;font-size:13px;font-weight:450;letter-spacing:0}
+.filters{grid-template-columns:1fr auto;gap:10px;margin:17px 0}
+.filters input,.filters select{min-width:0;border:1px solid var(--border);background:var(--soft);border-radius:10px;padding:10px;color:var(--text);margin:0;height:42px}
+#traderScroll{height:380px}
+#traders tr,.plot circle{cursor:pointer}
+#traders tr:hover{background:var(--soft)}
+#traders small{display:block;font-size:12px;margin-top:3px}
+#traders td:nth-child(2),#traderScroll th:nth-child(2){text-align:left}
+#traders td:first-child{color:var(--muted);width:62px}
+.check{grid-template-columns:auto 1fr auto;align-items:center;gap:12px;margin-top:16px;font-size:13px}
+.check b{font-size:11px;letter-spacing:.7px}
+.bench{margin:20px 0}
+.cohorts .tradeTable{margin-top:10px}
+.cohorts tbody tr:first-child{background:var(--soft);font-weight:600}
+.plot p{font-size:13px}
+#dots svg{display:block;width:100%;font-size:12px;fill:var(--muted)}
+#dots .gridline{stroke:var(--border)}
+#dots .zero{stroke:var(--muted);stroke-dasharray:5 3;stroke-width:1.3}
+#dots .other{fill:var(--muted);opacity:.46}
+#dots .highlight{fill:var(--accent);stroke:var(--panel);stroke-width:.75}
+#dots circle:hover{stroke:var(--text);stroke-width:2;opacity:1}
+.caution{max-width:850px;margin:0}
+@media(max-width:850px){
+  .poolSummary .metrics{grid-template-columns:1fr 1fr;gap:18px}
+  .splitCards{grid-template-columns:minmax(0,1fr)}
+  .check{grid-template-columns:auto 1fr}.check strong{grid-column:2}
+}
+@media(max-width:620px){
+  .viewSwitch{display:flex}.viewSwitch a{flex:1;padding:9px 4px;font-size:12px;text-align:center}
+  #money,.splitCards{gap:12px}
+  .metrics strong{font-size:16px}
+  .metrics small{font-size:12px}
+  .filters{grid-template-columns:minmax(0,1fr) 125px}
+  .filters input{font-size:16px}.filters select{font-size:12px}
+  #traderScroll td,#traderScroll th{padding:10px 7px}
+  .cohorts th:first-child,.cohorts td:first-child{position:sticky;left:0;background:var(--panel);padding-left:5px}
+  .cohorts th:first-child{z-index:1}
+  .reportIntro p{font-size:14px}
+}
