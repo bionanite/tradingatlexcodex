@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto'
 import {chooseMode} from './strategies.js'
 
-export const freezeVersion=1
+export const freezeVersion=2
 
 // Hash the full JSON record, including symbol order (it resolves signal ties).
 export function fingerprint(profile){

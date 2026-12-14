@@ -45,6 +45,10 @@ document.querySelectorAll('.ticks span').forEach((el,i)=>el.textContent=date(rou
 const fmt=new Intl.NumberFormat('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
 const money=x=>(x<0?'−':'')+'$'+fmt.format(Math.abs(x))
 const price=x=>x<10?x.toFixed(6):x<1000?x.toFixed(4):fmt.format(x)
+const pct=x=>(100*x).toFixed(2)+'%'
+const cause=d=>({idle:'Idle',bankrupt:'Bankrupt','worst performer':'Worst performer'})[d.reason]
+const action=reason=>({target:'Rebalance',margin:'Margin call',death:'Liquidation'})[reason]
+const side=q=>`<b class="${q>0?'up':'down'}">${q>0?'Buy':'Sell'}</b>`
 const signed=x=>`<span class="${x<0?'down':'up'}">${x>0?'+':''}${money(x)}</span>`
 const stat=(k,v)=>`<div class="stat"><span>${k}</span><b>${v}</b></div>`
 const agentButton=id=>`<button data-id="${id}">${agents[id].name}</button>`
@@ -93,8 +97,9 @@ function eventCard(d){
   const fatal=!won&&d.death
   $('event').className='card'+(fatal?'':' win')
   $('event').innerHTML=`<div class="label ${fatal?'down':'accent'}">${won?'Tournament champion':fatal?'Eliminated · Round '+round:'Opening round · No elimination'}</div>
-    <div class="who">${fatal?skull:icon('cup',42)}<button data-id="${id}"><strong>${agents[id].name}</strong><small>${fatal?d.death.reason:agents[id].type+' · '+(won?'Last trader standing':'First leader')}</small></button></div>
-    <div class="eventStats">${fatal?`<div><small>Round P&L</small><b>${signed(d.death.pnl)}</b></div><div><small>Each survivor inherits</small><b class="up">+${money(d.share)}</b></div>`:`<div><small>Equity</small><b>${money(ranked[0].equity)}</b></div><div><small>Inherited</small><b>${money(inherited[round])}</b></div>`}</div>`
+    <div class="who">${fatal?skull:icon('cup',42)}<button data-id="${id}"><strong>${agents[id].name}</strong><small>${fatal?cause(d.death)+' · '+pct(d.death.average)+' avg exposure':agents[id].type+' · '+(won?'Last trader standing':'First leader')}</small></button></div>
+    <div class="eventStats">${fatal?`<div><small>${Math.min(round,24)}-round return</small><b class="${d.death.trailing<0?'down':'up'}">${pct(d.death.trailing)}</b></div><div><small>Each survivor inherits</small><b class="up">+${money(d.share)}</b></div>`:`<div><small>Equity</small><b>${money(ranked[0].equity)}</b></div><div><small>Inherited</small><b>${money(inherited[round])}</b></div>`}</div>`
+  if(won)$('event').innerHTML+=`<div class="runnerUp">Final elimination · ${agentButton(d.death.id)} · ${cause(d.death)} · ${pct(d.death.trailing)} over 24 rounds</div>`
 }
 function render(){
   const d=rounds[round-1]
@@ -111,13 +116,13 @@ function render(){
     const b=cells[a.id]
     if(a.id===d.death?.id){b.className='cell fatal';continue}
     if(round===N)b.className='cell champion'
-    const ret=a.pnl/(a.equity-a.pnl-d.share)
+    const ret=a.pnl/(a.equity-a.pnl-d.share||1)
     b.style.backgroundColor=palette[ret<=-.01?0:ret<-.002?1:ret<0?2:ret<.002?3:ret<.01?4:5]
   }
   eventCard(d)
   $('leaders').innerHTML=ranked.slice(0,5).map(lead).join('')
   $('pool').innerHTML=`<strong>${money(d.total)}</strong><small>Across ${ranked.length} surviving agent${ranked.length===1?'':'s'}</small>`+
-    chart([1e6,...rounds.slice(0,round).map(x=>x.total)])+stat('Starting pool','$1,000,000.00')+stat('Market P&L',signed(d.gross))+stat('Execution costs',money(-d.cost))+stat('Financing',money(-d.finance))+stat('Margin calls',d.calls)+stat('Ledger drift',d.drift.toExponential(2)+' USDT')
+    chart([1e6,...rounds.slice(0,round).map(x=>x.total)])+stat('Starting pool','$1,000,000.00')+stat('Market P&L',signed(d.gross))+stat('Execution costs',money(-d.cost))+stat('Financing',money(-d.finance))+stat('Bad debt written off',money(d.badDebt))+stat('Margin calls',d.calls)+stat('Ledger drift',d.drift.toExponential(2)+' USDT')
   feed()
 }
 function table(head,items){
@@ -127,19 +132,17 @@ function feed(limit=100){
   const d=rounds[round-1]
   let html,amount,total=0
   if(tab===0){
-    const fills=[]
-    for(const a of rows)for(const [i,call,q,p,x,s,t] of a.legs){
-      fills.push([a.id,i,q,p,s,d.open[i],false],[a.id,i,-q,x,t,d.open[i]+3600,call])
-    }
-    fills.sort((a,b)=>b[5]-a[5]||Math.abs(b[2]*b[3])-Math.abs(a[2]*a[3]))
+    const fills=rows.flatMap(a=>a.trades.map(t=>({...t,id:a.id})))
+    fills.sort((a,b)=>b.time-a.time||Math.abs(b.qty*b.price)-Math.abs(a.qty*a.price))
     total=fills.length
-    amount=fills.length+' fills'
-    html=table(['Agent','Side','Asset','Size','Fill','Slippage'],fills.slice(0,limit).map(([id,i,q,p,s,,call])=>[
-      agentButton(id),`<b class="${q>0?'up':'down'}">${q>0?'Buy':'Sell'}${call?' · Call':''}</b>`,symbols[i].sym,Math.abs(q).toPrecision(5),price(p),'$'+s.toFixed(4)]))
+    amount=total+' fills'
+    html=table(['Agent','Side','Asset','Size','Fill','Slippage','Reason','UTC'],fills.slice(0,limit).map(t=>[
+      agentButton(t.id),side(t.qty),symbols[t.i].sym,Math.abs(t.qty).toPrecision(5),price(t.price),'$'+t.slip.toFixed(4),action(t.reason),date(t.time,false)+' '+clock(t.time)]))
+    if(!total)html+='<p class="noFills">No fills this round. Existing positions carry forward.</p>'
   }else if(tab===1){
     total=round-1
     amount=(round-1)+' out'
-    html=table(['Agent','Round','P&L','Worst leg','Estate','Per heir'],rounds.slice(Math.max(1,round-limit),round).reverse().map(({death:d,share},i)=>[agentButton(d.id),round-i,signed(d.pnl),d.reason,money(d.estate),money(share)]))
+    html=table(['Agent','Round','Reason','Trailing return','Avg exposure','Round P&L','Estate','Per heir'],rounds.slice(Math.max(1,round-limit),round).reverse().map(({death:d,share},i)=>[agentButton(d.id),round-i,cause(d),pct(d.trailing),pct(d.average),signed(d.pnl),money(d.estate),money(share)]))
     if(round===1)html='<p style="padding:20px">Eliminations begin in round 2.</p>'
   }else{
     amount=symbols.length+(symbols.length===1?' market':' markets')
@@ -212,27 +215,33 @@ document.addEventListener('click',async e=>{
   if(!target||!round)return
   const id=+target.dataset.id,a=agents[id]
   show('<p>Loading history…</p>')
-  const {curve,recent,fingerprint}=await load('/agent/'+id+'/'+round)
+  const {curve,recent,last,fingerprint}=await load('/agent/'+id+'/'+round)
   if(!modal.open)return
-  const dead=deaths[id]<=round,stop=curve.length,last=recent.at(-1),d=rounds[stop-1]
+  const dead=deaths[id]<=round,stop=curve.length,d=rounds[stop-1]
   const gifts=inherited[stop-Number(dead)]
-  const trades=recent.flatMap((row,j)=>row.legs.map(([i,call,q,p,x])=>[
-    stop-recent.length+j+1,symbols[i].sym,(q>0?'Long':'Short')+(call?' · Call':''),Math.abs(q).toPrecision(4),price(p),price(x)])).reverse()
-  show(`<h1>${a.name}</h1><p>Agent #${id}</p><b class="${dead?'down':'up'}">${dead?'Out · Round '+stop+' · '+d.death.reason+' · '+money(d.death.pnl):round===N?'Champion':'Alive · Rank '+(ranked.findIndex(r=>r.id===id)+1)}</b>
+  const trades=recent.map(t=>[t.round,symbols[t.i].sym,side(t.qty),Math.abs(t.qty).toPrecision(5),price(t.price),action(t.reason)])
+  const holdings=last.positions.map(([i,q])=>[symbols[i].sym,q>0?'Long':'Short',Math.abs(q).toPrecision(5),price(d.prices[i]),money(q*d.prices[i])])
+  const cash=last.equity-last.positions.reduce((sum,[i,q])=>sum+q*d.prices[i],0)
+  show(`<h1>${a.name}</h1><p>Agent #${id}</p><b class="${dead?'down':'up'}">${dead?'Out · Round '+stop+' · '+cause(d.death)+' · '+pct(d.death.trailing)+' trailing':round===N?'Champion':'Alive · Rank '+(ranked.findIndex(r=>r.id===id)+1)}</b>
     <section class="locked">
       <div class="lockNote">${icon('lock',16)}Strategy locked at start</div>
       <h3>${a.type}${a.mode?' · '+a.mode:''}</h3>
-      <div>${a.period}-bar lookback · ${a.leverage.toFixed(2)}× leverage${a.mode?' · '+a.threshold+' efficiency threshold':''}</div>
+      <div>${a.period}-day lookback · ${a.leverage.toFixed(2)}× limit${a.mode?' · '+a.threshold+' efficiency threshold':''}</div>
+      <div>Review every ${a.cadence} rounds · ${Math.round(a.band*100)}% band</div>
       <p>${a.symbols.join(' · ')}</p>
       <small title="${fingerprint}">Verified fingerprint · ${fingerprint.slice(0,12)}</small>
     </section>
     <p>${a.description}</p>
     <h3>Equity · Rounds 1–${stop}</h3>${chart([1000,...curve])}
     ${stat(dead?'Estate transferred':'Current equity',money(last.equity))}
-    ${stat('Inherited',money(gifts))}${stat('Trading P&L after costs',signed(last.equity-1000-gifts))}
+    ${stat('Inherited',money(gifts))}${stat('Trading P&L after costs',signed(last.equity-1000-gifts-last.badDebt))}
     ${stat('Execution costs',money(last.cost))}${stat('Financing',money(last.finance))}
-    ${stat('Final positions','Flat · all legs closed')}
-    <h3>Recent trades</h3><div style="overflow:auto">${table(['Rd','Asset','Side','Size','Entry','Exit'],trades)}</div>`)
+    ${last.badDebt?stat('Bad debt written off',money(last.badDebt)):''}
+    ${stat(Math.min(24,stop)+'-round return',pct(last.trailing))}${stat('Average exposure',pct(last.average))}
+    <h3>Open positions</h3>
+    ${holdings.length?`<div class="tradeTable">${table(['Asset','Side','Size','Mark','Value'],holdings)}</div>`:dead?'<p>Flat after liquidation</p>':'<p>No open positions</p>'}
+    ${!dead?stat('Cash balance',money(cash)):''}
+    <h3>Recent trades</h3><div class="tradeTable">${trades.length?table(['Rd','Asset','Side','Size','Fill','Reason'],trades):'<p>No fills yet</p>'}</div>`)
 })
 pause()
 await go(1)

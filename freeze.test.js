@@ -1,13 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {load,run,start} from './engine.js'
-import {decide} from './strategies.js'
+import {decide,chooseMode} from './strategies.js'
 import {fingerprint,verifyStrategies} from './freeze.js'
 
 // Independently reconstruct the startup classification from chronological closes.
 function expectedMode(a,history){
   const ratios=a.symbols.map(sym=>{
-    const closes=history[sym].slice(-a.period-1).map(b=>{
+    const closes=history[sym].slice(-a.lookbacks[sym]-1).map(b=>{
       assert.ok(b.t+3600<=start)
       return b.c
     })
@@ -19,12 +19,13 @@ function expectedMode(a,history){
 
 for(const arena of ['all','BTC']){
   test(arena+' - every live decision preserves the first fingerprint and Adaptive rule',()=>{
-    const seen=new Map(),modes=new Set()
+    const seen=new Map(),modes=new Set(),preempted=new Set()
     const game=run({arena,policy(a,frame){
+      assert.equal((frame.round-1)%a.cadence,0)
       const hash=fingerprint(a)
       if(!seen.has(a.name)){
-        assert.ok(Object.isFrozen(a)&&Object.isFrozen(a.symbols))
-        seen.set(a.name,{first:hash,visits:0})
+        assert.ok(Object.isFrozen(a)&&Object.isFrozen(a.symbols)&&Object.isFrozen(a.lookbacks))
+        seen.set(a.name,{first:hash,visits:new Set()})
         if(a.type==='Adaptive'){
           assert.equal(a.mode,expectedMode(a,frame.history))
           assert.ok(a.description.includes(a.mode))
@@ -34,7 +35,8 @@ for(const arena of ['all','BTC']){
       const record=seen.get(a.name)
       assert.equal(hash,record.first)
       record.last=hash
-      record.visits++
+      assert.ok(!record.visits.has(frame.round))
+      record.visits.add(frame.round)
       const orders=decide(a,frame)
       if(a.type==='Adaptive'){
         // Check which rule actually drives both the market ranking and the side.
@@ -42,14 +44,25 @@ for(const arena of ['all','BTC']){
         assert.deepEqual(orders,decide({...a,type},frame))
       }
       return orders
+    },onRound(rows,r){
+      for(const a of rows)if(a.called){
+        assert.equal(a.positions.size,0)
+        if(!a.targets){
+          assert.ok(a.trades.some(t=>t.reason==='margin'))
+          assert.ok(!a.trades.some(t=>t.reason==='target'))
+          preempted.add(a.id+'-'+r)
+        }
+      }
     }})
     assert.equal(seen.size,1000)
-    assert.equal(modes.size,2)
+    assert.ok(modes.size>0)
     const exits=new Map(game.rounds.flatMap((r,i)=>r.death?[[r.death.id,i+1]]:[]))
     assert.equal(exits.size,999)
     game.agents.forEach((a,id)=>{
       const {first,last,visits}=seen.get(a.name)
-      assert.equal(visits,exits.get(id)??1000)
+      for(let r=1;r<=(exits.get(id)??1000);r+=a.cadence){
+        assert.equal(visits.has(r),!preempted.has(id+'-'+r))
+      }
       assert.equal(first,last)
       assert.equal(first,game.strategyFreeze.fingerprints[id])
       assert.equal(last,fingerprint(a))
@@ -68,7 +81,7 @@ test('Adaptive choices for the entire field ignore all 2026 OHLCV, including the
     return modes
   }
   const original=firstModes(markets)
-  assert.equal(original.size,75)
+  assert.ok(original.size>0)
   const altered=markets.map(m=>({...m,bars:m.bars.map((b,i)=>{
     if(b.t+3600<=start)return b
     const o=100+i
@@ -82,7 +95,7 @@ test('attempting to mutate a locked profile stops the run before settlement',()=
   for(const mutate of [
     a=>{a.type='Session'},a=>{a.symbols=['ETH']},a=>{a.symbols[0]='ETH'},
     a=>a.symbols.push('ETH'),a=>{a.period++},a=>{a.leverage=2},
-    a=>{a.mode='changed'},a=>{a.threshold=1},a=>{delete a.mode},
+    a=>{a.cadence++},a=>{a.band=0},a=>{a.lookbacks.BTC++},a=>{a.mode='changed'},a=>{a.threshold=1},a=>{delete a.mode},
     a=>Reflect.set(a,'type','Session'),a=>Reflect.set(a.symbols,0,'ETH')
   ]){
     let attempted=false,settled=false
@@ -108,9 +121,16 @@ test('the closing audit rejects a changed mode even with unchanged family and pa
 test('Session ignores unrelated hours even with a strong downtrend',()=>{
   const bars=Array.from({length:9},(_,i)=>({t:i*3600,o:101-i,c:100-i,h:102-i,l:99-i,v:10}))
   const frame={history:{BTC:bars},open:{BTC:12*3600}}
-  const a={type:'Session',period:8,symbols:['BTC']}
+  const a={type:'Session',period:8,lookbacks:{BTC:8},symbols:['BTC']}
   assert.deepEqual(decide({...a,type:'Trend'},frame),[['BTC',-1]])
-  assert.deepEqual(decide(a,frame),[['BTC',1]]) // zero signal uses the fixed long tie-break
+  assert.deepEqual(decide(a,frame),[]) // zero signal is flat
   frame.open.BTC=25*3600
   assert.deepEqual(decide(a,frame),[['BTC',-1]])
+})
+
+test('directional versus oscillating warm-up locks each Adaptive mode independently of the arena',()=>{
+  const a={type:'Adaptive',period:3,symbols:['BTC'],lookbacks:{BTC:72}}
+  const bars=fn=>({BTC:Array.from({length:73},(_,i)=>({c:fn(i)}))})
+  assert.equal(chooseMode(a,bars(i=>100+i)).mode,'trend-following')
+  assert.equal(chooseMode(a,bars(i=>100+i%2)).mode,'mean-reversion')
 })

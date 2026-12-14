@@ -1,6 +1,6 @@
 # Trading Atlas
 
-An offline paper tournament for Node.js 22 or newer. All inputs live in `data/cache`. The default seed is `atlas-26`; replays are not stored in the repository, and the server builds each one on demand in about two seconds. No installation, keys, order routing or external services are required.
+An offline paper tournament for Node.js 22 or newer. All inputs live in `data/cache`. The default seed is `atlas-26`; replays are not stored in the repository, and the server builds each one on demand in a few seconds. No installation, keys, order routing or external services are required.
 
 ## Run locally
 
@@ -39,43 +39,66 @@ npm run tournament -- my-seed --arena GLD
 
 The CLI is optional. Each run replaces one disk replay in `replay/`. Restart the server after generating a custom seed and select the matching arena. All other arenas use `atlas-26`. Links select the arena only, so a custom seed depends on which CLI replay the server has.
 
+The CLI prints individual fills, total cost components, counts of profitable agents before and after costs, and the elimination breakdown. Positive counts use each account’s cumulative marked market P&L through exit or the final mark, with execution costs and financing subtracted for the net count. Transfers and debt relief never count as trading profit.
+
 While serving, run `node verify.js` for the whole market or `node verify.js TSLA` for a specific arena in another terminal with the same PORT. This checks the HTML and assets, walks all rounds and fills over HTTP, verifies balances and cache reuse, and runs the picker and replay against a simulated DOM. It does not evaluate CSS or render pixels.
+
+## Parameters chosen before the 2026 run
+
+These ranges were set before running the carry engine. The old one-hour round trip cost roughly 6 basis points, often too much for the signal to cover. Over days the typical absolute move can be many times larger. A larger move alone creates no predictive edge. No range was selected using the new replay.
+
+| Locked setting | Reason |
+| --- | --- |
+| Lookback of 3–20 trading days, uniform whole days | Three days smooths single-hour noise. Twenty gives about a trading month while leaving space for a prior close within December. |
+| 24 bars per crypto day, 7 per US session | December has 744 closed bars per coin and 146–150 per US symbol (minimum 146 for QQQ). Even 20 days plus a reference close needs only 481 or 141 bars. |
+| Review every 24–72 rounds for crypto, 7–21 for US-only, 5–15 for whole market, uniform integers | These clocks give roughly one to three trading days between decisions. Whole market gets about five windows per US trading day. Different schedules spread turnover. |
+| No-trade band of 3–10 percentage points of equity in one-point steps | Ignore small allocation drift and routine inheritance while still allowing material resizes and reversals. |
+| Gross limit of 0.65–2.00× in 0.01 steps | Retain the original mix of conservative and leveraged profiles, with headroom below the 2.2× maintenance threshold. The limit applies to targets. Cash is allowed. |
+| Existing 13 families (7 on one symbol), uniform draws, 3–11 markets capped by availability, two for Pairs and three for Parity | Retain diverse selection rules and the leg counts their portfolio constructions require. |
+| Fast mean at one quarter of the slow lookback and Adaptive efficiency threshold 0.32 | Keep the existing separation of fast and slow horizons and the December-only mode rule for comparability. |
+| 24-round return window and 10% average gross exposure floor | The tournament rules smooth one-round shocks while ranking cash hiding behind active risk. |
 
 ## Tournament
 
-**1,000 scored rounds = one opener + 999 eliminations.** Each of 1,000 agents starts with exactly 1,000 USDT. Round 1 affects equity without eliminating anyone. In rounds 2 through 1,000, the lowest absolute-currency round P&L after all costs and before inheritance loses, even when every trader made money. An exact tie at the lowest P&L eliminates only the smallest zero-based agent ID among those tied. Display rounding does not affect the comparison. Everyone has already paid to close every leg, so the entire loser balance transfers equally to the other players with no additional fill. The last survivor owns the pool.
+1,000 agents each start with 1,000 USDT. The opener is scored without a death. Each of rounds 2–1,000 eliminates one agent. A survivor holds cash and signed fractional positions. The last survivor owns the final marked pool, including any remaining positions. There is no hypothetical closing fee on that open inventory.
 
-Each round requires trading. Agents target 65–200% of starting round equity as gross notional. Signed portfolio weights must have absolute sum one, with distinct symbols. Positions expire each round. This makes liquidation unambiguous and creates substantial turnover. Inheritance can dominate performance, so the agent view separates net trading P&L from transfers. The grid shows net return before the transfer, with color breaks at ±0.2% and ±1%. The outlined cross is the current death. The death log identifies the largest detractor, or the weakest leg in a positive round.
+### Decisions and portfolio state
+
+- The engine first reviews each strategy in round 1, then every locked cadence thereafter. A policy returns distinct pairs of symbol and signed fraction of its leverage limit. Absolute fractions may total anywhere from zero to one. For example, a weight of −0.5 under a 1.6× limit targets a short worth 80% of equity. Empty targets mean cash. Between reviews units carry without a trade.
+- The built-in rules usually use the full limit when a signal exists. Insufficient closed history on any required symbol or a zero directional signal means flat at review. Lookbacks use the most recent available bars, with an extra prior close for changes. They do not fill gaps or borrow history from another arena.
+- After commitment, the opening print determines the change in units needed to reach the target. For a nonzero target within the agent's band of the current signed weight, the engine keeps the units. An omitted symbol or explicit zero closes completely. A reversal is one net order. Price drift or inherited cash can put even an unchanged target outside its band by the next review.
+- Simultaneous opens use the same pre-fill equity. Staggered opens use equity at each respective print. Old and new legs may briefly overlap, so actual gross exposure can exceed a target limit and trigger maintenance. There is no free crossing between agents.
+- The trade tape counts actual one-sided fills, including forced exits. A resize or reversal is one fill. Positions, financing and costs remain visible in the agent dialog. The field colors reflect marked round returns before inheritance, with thresholds at ±0.2% and ±1%.
+
+### Elimination order
+
+For round t, let B be the previous settlement equity including transfers (1,000 initially), and E the marked equity after costs and financing, before the current inheritance and before any elimination fee. Round trading P&L is E − B. The trailing score compounds the last 24 growth factors E/B, or all available factors early on, then subtracts one. A gift enters the next denominator without becoming a trading gain. Average exposure is the arithmetic mean of round-end absolute marked notional divided by E over the same rounds.
+
+1. Bankrupt agents go first, earliest bankruptcy round first. Shortfalls are written off once and the accounts wait flat at zero. Their displayed return is −100%. A bankrupt estate is zero, so queued accounts receive no transfers while bankruptcies are being processed.
+2. An agent averaging strictly below 10% gross exposure ranks behind every active agent. Among idle agents, the least exposed loses.
+3. Otherwise the lowest compounded trading return loses. For any remaining tie in the applicable category, the lowest lifetime trading profit after costs loses, then the smallest numeric ID.
+
+The chosen loser sells all positions at current marks with normal costs. Its net cash estate is split equally among survivors. The death card reports the selection score. The death log includes the final exit cost in round P&L. The final equity curve point for a dead agent is its estate just before transfer.
 
 ## Strategy freeze
 
-Before the first order, every agent locks one strategy for its entire lifetime. The lock covers the family, ordered market list, lookback, leverage and all other profile fields, including the Adaptive mode and its selection threshold. Prices can change a signal, position direction, size or which eligible market wins a ranking. They cannot change the rule. Each detail dialog shows **Strategy locked at start**, the parameters and the first 12 characters of the verified fingerprint.
+Before the first order, every agent locks one strategy for its entire lifetime. The lock covers the family, ordered market list, lookback days and per-symbol bar counts, leverage limit, review cadence, no-trade band and all other profile fields, including the Adaptive mode and its selection threshold. Prices can change a signal, position direction, size or which eligible market wins a ranking. They cannot change the rule. Each detail dialog shows **Strategy locked at start**, the parameters and the first 12 characters of the verified fingerprint.
 
 ### How the lock works
 
 - The engine resolves every mode before calling any policy. It recursively freezes the roster, profiles and nested arrays with `Object.freeze`. Custom policies receive frozen read-only views with write traps, so even non-strict assignments and `Reflect.set` throw a `TypeError`. Orders outside the agent's locked markets are rejected. Policy hooks remain trusted code responsible for implementing their declared rule.
-- `freeze.js` computes a SHA-256 fingerprint of each complete JSON profile at startup. Symbol order matters because it breaks ranking ties. After the last settlement the engine recomputes and checks every fingerprint, including eliminated agents and any policy views. A mismatch aborts the run. The server rechecks fingerprints before serving a book. It regenerates older, unversioned CLI replays in memory using their original seed.
-- `freeze.test.js` captures a fresh fingerprint on every policy call for all 1,000 agents in whole market and BTC. It checks the number of calls through elimination or victory, compares Adaptive orders with the selected rule, changes future prices and volume, and attempts profile mutations. The agent endpoint returns the full profile and fingerprint at any replay round.
+- `freeze.js` computes a SHA-256 fingerprint of each complete JSON profile at startup. Symbol order matters because it breaks ranking ties. After the last settlement the engine recomputes and checks every fingerprint, including eliminated agents and any policy views. A mismatch aborts the run. The server rechecks fingerprints before serving a book. It regenerates older or unversioned CLI replays in memory using their original seed.
+- `freeze.test.js` captures a fresh fingerprint on every policy call for all 1,000 agents in whole market and BTC. It checks scheduled reviews through elimination or victory, including reviews preempted by forced liquidation, compares Adaptive orders with the selected rule, changes future prices and volume, and attempts profile mutations. The agent endpoint returns the full profile and fingerprint at any replay round.
 
-### The two rule changes
+### Fixed modes
 
-**Adaptive** makes one decision for all its markets using only bars closed by the first decision and no later than 00:00 UTC on January 1, 2026. For each symbol it divides the absolute net close change over the lookback by the sum of absolute close-to-close changes. A flat path scores zero. It averages these ratios equally. Above 0.32 it locks to trend-following, ranking absolute returns and following the strongest. Otherwise it locks to mean-reversion, fading the largest standardized deviation. On `main` it recomputed the choice per symbol every round. With the default seed, 11 whole-market agents chose trend-following and 64 chose mean-reversion.
+**Adaptive** makes one decision for all its markets using only bars closed by the first decision and no later than 00:00 UTC on January 1, 2026. For each symbol it divides the absolute net close change over the lookback by the sum of absolute close-to-close changes. A flat path scores zero. It averages these ratios equally. Above 0.32 it locks to trend-following, ranking absolute returns and following the strongest. Otherwise it locks to mean-reversion, fading the largest standardized deviation.
 
-**Session** always scores the average open-to-close return for the upcoming UTC hour within the lookback. Missing hours score zero. The strongest absolute score wins, ties retain the locked symbol order and a zero signal goes long under the existing mandatory-exposure rule. This removes the trend fallback on `main`. The other 11 families retain their trading rules.
-
-### Default-seed comparison
-
-All values are final pool balances in USDT. The changed orders affect costs, eliminations and subsequent transfers. The regression test in `arena.test.js` now pins the whole-market result on `strategyfreeze` to Silver Ridge and 466747.12429621327 USDT.
-
-| Arena | `main` champion | `main` pool | `strategyfreeze` champion | Frozen pool |
-| --- | --- | ---: | --- | ---: |
-| Whole market | Silver Ridge | 469,725.99 | Silver Ridge | 466,747.12 |
-| BTC | Solar River | 385,357.53 | Jade Falcon | 384,828.19 |
-| TSLA | Nova Crane | 657,952.91 | Quartz Orbit | 664,126.75 |
+**Session** averages open-to-close returns at the upcoming UTC hour within the lookback. An absent hour scores zero. The strongest absolute score wins, ties retain the locked symbol order and no directional signal means cash.
 
 ## Agents and timing
 
-Every arena uses unique names and unique combinations of family, sorted symbol set, lookback and leverage. Lookbacks span 8–94 bars. Single-coin Session uses at least 24 bars to observe the upcoming hour. The engine loads only the selected price series, supplies only those histories and opening times to policies, and rejects out-of-arena orders.
+Each seeded roster has unique names and unique configurations of family, sorted market set, period, limit, cadence and band. The engine supplies only the selected histories and opening times and rejects out-of-arena orders.
 
 Whole market and all four classes use 13 families. Single instruments keep seven directional signals, applied directly to the one series.
 
@@ -91,16 +114,16 @@ Whole market and all four classes use 13 families. Single instruments keep seven
 
 Single-instrument arenas omit Rotation, Pairs and Parity because they require multiple legs. They also omit Volatility, Volume and Defensive because their selection rules collapse to a last-move or trend signal on one series. Distinct configurations can still agree on individual trades.
 
-- The plugin point is `run({policy})` in `engine.js`. A trusted policy implements `decide(profile, {history, open})` in `strategies.js` and returns pairs of symbol and signed weight. The open map contains timestamps only. History provides up to 96 completed bars per symbol. No model training or optimization uses 2026 outcomes. This is procedural generation, with no external LLM or sandbox for untrusted code.
+- The plugin point is `run({policy})` in `engine.js`. A trusted policy implements `decide(profile, {history, open})` in `strategies.js` and returns pairs of symbol and signed weight. The open map contains timestamps only. History contains only completed bars, capped at one plus the roster’s longest bar lookback. No model training or optimization uses 2026 outcomes. This is procedural generation, with no external LLM or sandbox for untrusted code.
 - December 2025 supplies warm-up history only. All clocks start scanning at January 1, 2026 UTC and take the first 1,000 eligible windows. Nothing is interpolated.
 - **Crypto class or single coin** uses hourly bars around the clock, January 1 at 00:00 through February 11 at 15:00 UTC.
 - **US classes or single stock/ETF** use regular-session bars beginning January 2 at 14:30 UTC. A single listing uses its own calendar. A class skips any opening missing a member. The final decision falls in late July or early August, depending on the selection.
-- **Whole market** retains the original schedule. The first decision and crypto opening print are at 00:00 UTC on January 1, 2026. US orders from this decision wait for January 2 at 14:30 UTC. No extra trades or decisions occur during the holiday gap. Thereafter the scheduler walks SPY timestamps in order, skipping missing US bars and overlapping windows. It pairs each common US opening with the earliest whole-hour crypto opening at or after both the prior window end and 30 minutes before the US opening. All 32 symbols must have a bar. The decision is at the earlier opening boundary and settlement waits one nominal hour after the later opening. The final decision is October 27, 2026. Unsampled bars still update indicators.
-- At a boundary the prior bars close first, then strategies commit their targets, then new opening prints become available for execution. Only bars with timestamp + 3,600 seconds at or before the decision enter history. The opening price sizes fractional quantities after commitment. Automatic bar-close exits and isolated margin stops are precommitted. The schedule uses timestamp availability, never future OHLCV values. A shortened US closing bar is conservatively treated as an hour for history and financing. No US fills occur outside the supplied regular-session bars.
+- **Whole market** retains the original schedule. The first decision and crypto opening print are at 00:00 UTC on January 1, 2026. US orders from this decision wait for January 2 at 14:30 UTC. There are no extra strategy decisions during the holiday gap. Risk monitoring continues. Thereafter the scheduler walks SPY timestamps in order, skipping missing US bars and overlapping windows. It pairs each common US opening with the earliest whole-hour crypto opening at or after both the prior window end and 30 minutes before the US opening. All 32 symbols must have a bar. The decision is at the earlier opening boundary and settlement waits one nominal hour after the later opening. The final decision is October 27, 2026. Unsampled bars still update indicators.
+- At a boundary the prior bars close first, then strategies commit their targets, then new opening prints become available for execution. Only bars with timestamp + 3,600 seconds at or before the decision enter history. The opening price sizes fractional quantities after commitment. Earlier prints and closes between rounds continue to mark held inventory. The schedule uses timestamp availability, never future OHLCV values. A shortened US closing bar is conservatively treated as an hour for history and financing. No US fills occur outside the supplied regular-session bars.
 
 ### Execution and ledger
 
-The mid reference is the open for entry, and close or margin trigger for exit. Each buy pays above mid and each sell receives below mid. One basis point is 0.0001.
+Voluntary trades use opening mids. Compulsory sales use current marks. Each buy pays above mid and each sell receives below mid. One basis point is 0.0001.
 
 | Charge | Crypto | Equities | ETFs |
 | --- | ---: | ---: | ---: |
@@ -108,16 +131,32 @@ The mid reference is the open for entry, and close or margin trigger for exit. E
 | Fee on executed value | 4 bp | 0.5 bp | 0.5 bp |
 | Impact on each fill | 20 bp × √participation | same | same |
 
-Participation is absolute units divided by the most recent fully closed bar's unit volume at decision time. Both sides use this liquidity estimate to avoid knowledge of the execution bar's total volume. Tape slippage is impact alone in USDT. Execution costs include impact, spread and fees. The crypto snapshot in `_spreads.json` is a fixed scenario assumption across the season, not historical quotes for individual hours.
+Participation is absolute traded units divided by the most recent completed bar's unit volume available at the print. At an open this excludes the execution bar. On a forced close the completed bar is available. Tape slippage is impact alone in USDT. Execution costs include impact, spread and fees. The crypto snapshot in `_spreads.json` is a fixed scenario assumption across the season, not historical quotes for individual hours.
 
-Each leg receives isolated collateral proportional to its absolute portfolio weight. Financing charges 8% annually on notional above collateral plus 5% on full short notional, divided by 8,760 for one hour per trade, including early exits. The maintenance trigger solves for gross marked notional equal to 2.2 times leg equity after entry costs. If the bar low (long) or high (short) crosses that level, the leg exits there with normal costs. Financing settles at round end.
+### Financing, margin and conservation
 
-After each transfer the engine independently sums living balances and subtracts the expected pool of 1,000,000 USDT plus cumulative gross market P&L less execution and financing costs. It aborts on absolute drift of 0.00001 USDT or more, or on insolvency. The capital panel reports current drift and the CLI reports maximum absolute drift. Display rounding never enters the ledger.
+Between updates the engine accrues 8% per year on negative cash plus 5% per year on marked short notional, using actual elapsed seconds divided by 365 × 86,400. Short proceeds offset cash borrowing. Charges are posted to cash before the next mark. Nights, holidays, weekends and gaps between selected windows count. The base is the prior marked amount, with no interest on positive cash.
+
+At each price update and after simultaneous target fills, gross marked notional above 2.2 times equity triggers a full portfolio margin call. A call cancels further orders for that round. Forced trades use the available prints, waiting for the next update on closed legs. At round settlement any remaining compulsory exit uses the latest closed mark. The gap price can be far worse than the maintenance boundary. The engine books any negative liquidated balance as bad debt, resets the account to zero and queues its death.
+
+Each round the engine compares the sum of surviving cash and marked positions with **initial capital + market P&L − execution costs − financing + written-off bad debt**. It aborts at absolute drift of 0.00001 USDT. Market P&L accumulates the signed units held through each price change times that change. The capital panel and CLI report drift. No rankings use display rounding.
+
+### First measurement on the carry engine
+
+The default-seed regression in `arena.test.js` pins Royal Crest and the marked whole-market pool at 897294.43776309 USDT. The first measurement used the ranges above. Subsequent deterministic checks replay the same specification. For comparison the previous whole-market book contained 736,362 round trips, or 1,472,724 individual fills.
+
+| Arena | Champion | Final pool (USDT) | Fills | Positive gross / net agents |
+| --- | --- | ---: | ---: | ---: |
+| Whole market | Royal Crest | 897,294.44 | 65,894 | 341 / 287 |
+| BTC | Coral Finch | 1,038,373.74 | 10,071 | 456 / 432 |
+| TSLA | Red Reef | 916,710.65 | 22,285 | 302 / 274 |
+
+The whole-market pool lost 102,705.56 USDT despite much lower turnover. BTC gained and TSLA lost. Different clocks cover different dates. A positive historical result does not establish an edge.
 
 ### Replay and limitations
 
-On a cache miss the server reads the CLI replay (`replay/index.json` and `replay/book.bin`) if it matches the arena. Otherwise it runs the engine in a worker. Concurrent requests for the same arena share a build. Cold builds run one at a time while cached games stay available. The server retains the three most recently used games in RAM and evicts the least recently used. Evicted games can be rebuilt. HTTP requests write nothing to disk. Only one CLI replay occupies disk, about 44 MB for the whole market.
+On a cache miss the server reads the CLI replay (`replay/index.json` and `replay/book.bin`) if it matches the arena. Otherwise it runs the engine in a worker. Concurrent requests for the same arena share a build. Cold builds run one at a time while cached games stay available. The server retains the three most recently used games in RAM and evicts the least recently used. Evicted games can be rebuilt. HTTP requests write nothing to disk. Only one CLI replay occupies disk, about 30 MiB for the whole-market binary plus its manifest.
 
-Append the same query to every endpoint, for example `/replay?arena=TSLA`, `/round/186?arena=TSLA` and `/agent/0/186?arena=TSLA`. Omitting the query selects the whole market. The gzip-capable `/replay` endpoint supplies profiles, market snapshots, events and accounting totals. The binary book stores each active agent's ID, equity, cumulative costs and financing, followed by its legs. The browser requests just one round via `/round/186` or a history via `/agent/0/186` (zero-based ID, one-based round). History ends at death or the selected round. An eliminated agent's last curve point is the estate immediately before transfer.
+Append the same query to every endpoint, for example `/replay?arena=TSLA`, `/round/186?arena=TSLA` and `/agent/0/186?arena=TSLA`. Omitting the query selects the whole market. The gzip-capable `/replay` endpoint supplies profiles, market snapshots, events and accounting totals. The binary book uses a 44-byte header per participating account (ID, equity, cumulative execution costs, financing, debt, two display ratios and record counts), 9 bytes per open holding and 38 bytes per actual fill. Cash is recoverable from equity and positions. Money and units use float64. Ratios in account rows use float32 for display only. Death scores retain full precision in the manifest. The browser requests just one round via `/round/186` or a history via `/agent/0/186` (zero-based ID, one-based round). History ends at death or the selected round. An eliminated agent's last curve point is the estate immediately before transfer.
 
-Hourly Binance and Yahoo bars cannot resolve queue priority, intrabar paths or exact margin-call times. The tape groups calls with the bar's exits. Prices are treated as mids, USD equals USDT, fills are fractional and independent, and there is no shared order book, gap through stops, partial execution, borrow scarcity, corporate-action processing, tax or overnight position carry. Missing timestamps affect the calendar. Fixed trading costs and forced turnover can materially reduce the pool. Survival is a game outcome and does not establish a profitable strategy. This is historical simulation only, with no real trading or financial advice.
+Hourly Binance and Yahoo bars cannot resolve queue priority or intrabar paths. Risk checks use opening and closing prints, without inferring the sequence of highs and lows. A non-selected bar spanning a round boundary contributes its close only, so end marks are always closed prices. At staggered settlements a forced exit may use the earlier market's most recent close. This is a broker settlement approximation. Prices are treated as mids, USD equals USDT, fills are fractional and independent, and there is no shared order book, partial execution, borrow scarcity, corporate-action processing or tax. This is historical paper simulation only, with no real trading or financial advice.

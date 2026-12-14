@@ -205,3 +205,8 @@ a:hover{text-decoration:underline}
 .locked h3{margin:10px 0 2px}
 .locked p{font-size:13px;margin:5px 0}
 .locked small{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.noFills{padding:24px;text-align:center}
+.tradeTable{overflow:auto}
+.runnerUp{margin-top:14px;color:var(--muted);font-size:12px;line-height:1.6}
+.runnerUp button{display:inline;color:var(--accent)}
+.eventStats{flex-wrap:wrap;row-gap:10px}

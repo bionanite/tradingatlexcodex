@@ -1,3 +1,4 @@
+import {decode,nextRow} from './codec.js'
 import {createServer} from 'node:http'
 import {readFileSync,existsSync} from 'node:fs'
 import {gzipSync} from 'node:zlib'
@@ -18,21 +19,12 @@ function prepare(manifest,book){
   if(offsets.at(-1)!==book.length)throw Error('Incomplete replay')
   const index=agents.map(()=>[])
   for(let r=1;r<offsets.length;r++){
-    for(let p=offsets[r-1];p<offsets[r];p+=27+42*book[p+26])index[book.readUInt16LE(p)].push(p)
-  }
-  function row(p){
-    const id=book.readUInt16LE(p),equity=book.readDoubleLE(p+2),cost=book.readDoubleLE(p+10),finance=book.readDoubleLE(p+18)
-    const legs=[]
-    for(let j=0;j<book[p+26];j++){
-      const q=p+27+42*j
-      legs.push([book[q],book[q+1],...Array.from({length:5},(_,i)=>book.readDoubleLE(q+2+i*8))])
-    }
-    return {id,equity,cost,finance,legs}
+    for(let p=offsets[r-1];p<offsets[r];p=nextRow(book,p))index[book.readUInt16LE(p)].push(p)
   }
   function round(r){
     const rows=[]
-    for(let p=offsets[r-1];p<offsets[r];p+=27+42*book[p+26]){
-      const a=row(p),d=rounds[r-1]
+    for(let p=offsets[r-1];p<offsets[r];p=nextRow(book,p)){
+      const a=decode(book,p),d=rounds[r-1]
       const before=r===1?1000:book.readDoubleLE(index[a.id][r-2]+2)
       a.pnl=a.equity-before-(a.id===d.death?.id?0:d.share)
       rows.push(a)
@@ -41,7 +33,13 @@ function prepare(manifest,book){
   }
   function agent(id,r){
     const points=index[id].slice(0,r)
-    return {profile:agents[id],fingerprint:strategyFreeze.fingerprints[id],curve:points.map(p=>book.readDoubleLE(p+2)),recent:points.slice(-6).map(row)}
+    const recent=[]
+    for(let j=points.length-1;j>=0&&recent.length<10;j--){
+      const p=points[j]
+      if(book[p+43])for(const trade of decode(book,p).trades.reverse())recent.push({...trade,round:j+1})
+    }
+    return {profile:agents[id],fingerprint:strategyFreeze.fingerprints[id],
+      curve:points.map(p=>book.readDoubleLE(p+2)),last:decode(book,points.at(-1)),recent:recent.slice(0,10)}
   }
   const json=Buffer.from(JSON.stringify(manifest))
   return {json,zipped:gzipSync(json),round,agent}

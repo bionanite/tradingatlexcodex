@@ -100,18 +100,21 @@
 <template id="rules">
 <h1>How it works</h1>
 <h3>1,000 agents · 1,000 rounds</h3>
-<p>Each seeded strategy starts with 1,000 USDT. Round 1 is a scored opener with no death. In rounds 2–1,000 the lowest net trading P&L in USDT is eliminated, even if everyone wins. Its liquidated balance is split equally among survivors. Exact ties eliminate the lowest numeric agent ID. After 999 deaths, one champion remains.</p>
+<p>Each agent starts with 1,000 USDT. Round 1 counts toward performance. Rounds 2–1,000 each eliminate one agent. Positions are liquidated at cost and the remaining cash is shared equally among survivors.</p>
+<h3>Who goes out?</h3>
+<p>We compound round returns after costs and financing, before inheritance, over the latest 24 rounds or all rounds so far. Bankrupt agents go first, oldest bankruptcy first. Next come idle agents averaging less than 10% gross exposure, least exposed first. Otherwise the lowest trailing return loses. Ties go to the lowest cumulative trading profit, then the lowest numeric ID.</p>
 <h3>Strategy locked at start</h3>
-<p>Each agent keeps the same family, markets, lookback and leverage. Adaptive picks trend-following or mean-reversion once from closed December bars. Session gives missing hours a zero score. Positions can change with prices. The engine checks every strategy fingerprint before releasing the replay.</p>
+<p>Each agent keeps the same family, markets, 3–20 day lookback, review schedule, no-trade band and leverage limit. Adaptive picks trend-following or mean-reversion once from closed December bars. Session gives missing hours a zero score. Positions can change with prices. The engine checks every strategy fingerprint before releasing the replay.</p>
 <h3>One arena per tournament</h3>
 <p>Agents only see and trade the selected instruments. Whole market and classes use all 13 families. A single instrument uses Trend, Momentum, Reversion, Breakout, Session, Contrarian and Adaptive. Rotation, Pairs, Parity, Volatility, Volume and Defensive rely on comparing instruments and sit out.</p>
 <h3>Round clock</h3>
 <p>Crypto uses consecutive hourly bars around the clock from January 1. Stocks and ETFs use regular US session bars from January 2. Class rounds skip timestamps missing any member. Whole market pairs fresh US and crypto bars in non-overlapping windows, starting with the January 1 crypto open and January 2 US open. Dates show decision time in UTC.</p>
 <h3>Trading without hindsight</h3>
 <p>December 2025 warms up indicators. Starting January 1, 2026, each strategy sees only fully closed bars before the next opening print. No fitting on 2026.</p>
-<p>Every agent must deploy 0.65–2× equity, long or short. Positions automatically exit at bar close or on a 2.2× isolated margin call. Field colors show the current net trading return before inheritance, saturating at ±1%.</p>
-<h3>Costs on both sides</h3>
-<p>Crypto half-spreads use sampled quotes floored at 0.75 bp. Stocks use 2 bp and ETFs 1 bp. Impact is 20 bp times the square root of order size divided by last closed bar volume. Fees are 4 bp for crypto and 0.5 bp for US listings. Annual financing is 8% on leverage above 1× plus 5% on shorts, billed for an hour.</p>
+<p>Agents review targets about every 1–3 trading days. A missing signal means cash. Positions carry at closing marks until a review changes them. Agents trade only the difference at the next open and skip small resizes within a 3–10 percentage-point band. A flat target exits fully. Field colors show the current net trading return before inheritance, saturating at ±1%.</p>
+<h3>Costs and margin</h3>
+<p>Crypto half-spreads use sampled quotes floored at 0.75 bp. Stocks use 2 bp and ETFs 1 bp. Impact is 20 bp times the square root of order size divided by last closed bar volume. Fees are 4 bp for crypto and 0.5 bp for US listings. Every fill pays costs. Borrowed cash costs 8% annually and shorts cost 5%, including nights and weekends.</p>
+<p>Gross exposure above 2.2× equity triggers a portfolio liquidation. A gap can wipe out an account. Any shortfall is written off as bad debt. Multiple bankrupt agents wait at zero until their elimination.</p>
 <p>Historical paper simulation using Binance and Yahoo data. No real trading or financial advice. USD and USDT are treated at parity.</p>
 </template>
 </body></html>

@@ -5,6 +5,7 @@ import {once} from 'node:events'
 import {arenas} from './public/arenas.js'
 import {load,run,windows,start} from './engine.js'
 import {decide,population} from './strategies.js'
+import {nextRow,decode} from './codec.js'
 import {build} from './book.js'
 
 test('every arena has 1000 real windows, unique profiles and isolated histories and orders',()=>{
@@ -22,7 +23,7 @@ test('every arena has 1000 real windows, unique profiles and isolated histories 
     }
     const profiles=population('atlas-26',markets,1000)
     assert.equal(new Set(profiles.map(p=>p.name)).size,1000)
-    assert.equal(new Set(profiles.map(p=>[p.type,p.period,p.leverage,...p.symbols.toSorted()].join())).size,1000)
+    assert.equal(new Set(profiles.map(p=>[p.type,p.period,p.leverage,p.cadence,p.band,...p.symbols.toSorted()].join())).size,1000)
     assert.ok(profiles.every(p=>p.symbols.length&&p.symbols.every(s=>symbols.includes(s))))
     assert.equal(new Set(profiles.map(p=>p.type)).size,symbols.length===1?7:13)
     run({arena,markets,n:15,policy(p,view){
@@ -36,7 +37,7 @@ test('every arena has 1000 real windows, unique profiles and isolated histories 
   assert.throws(()=>run({arena:'BTC',n:2,policy:()=>[['ETH',1]]}),/outside arena/)
 })
 
-for(const arena of ['BTC','TSLA','commodities']){
+for(const arena of ['all','BTC','TSLA','commodities']){
   test(arena+' complete deterministic ledger and binary trade history',()=>{
     const a=build(arena),b=build(arena)
     assert.deepEqual(a.manifest,b.manifest)
@@ -47,31 +48,31 @@ for(const arena of ['BTC','TSLA','commodities']){
     assert.equal(rounds[0].death,null)
     assert.ok(maxDrift<1e-6)
     const alive=new Set(agents.keys())
-    const balances=agents.map(()=>1000)
+    let fills=0
     for(const [r,d] of rounds.entries()){
-      let sum=0,min=Infinity,count=0
-      for(let p=offsets[r];p<offsets[r+1];p+=27+42*a.book[p+26]){
-        const id=a.book.readUInt16LE(p),equity=a.book.readDoubleLE(p+2)
+      let sum=0,count=0
+      for(let p=offsets[r];p<offsets[r+1];p=nextRow(a.book,p)){
+        const {id,equity,positions,trades}=decode(a.book,p)
         assert.ok(alive.has(id))
         count++
-        const dies=id===d.death?.id
-        const pnl=equity-balances[id]-(dies?0:d.share)
-        min=Math.min(min,pnl)
-        if(dies)assert.equal(equity,d.death.estate)
-        else sum+=equity
-        balances[id]=equity
-        for(let j=0;j<a.book[p+26];j++){
-          const market=symbols[a.book[p+27+42*j]]
-          assert.ok(agents[id].symbols.includes(market.sym))
+        if(id===d.death?.id){
+          assert.equal(equity,d.death.estate)
+          assert.equal(positions.length,0)
+        }else sum+=equity
+        for(const [i] of positions)assert.ok(agents[id].symbols.includes(symbols[i].sym))
+        for(const t of trades){
+          assert.ok(agents[id].symbols.includes(symbols[t.i].sym))
+          assert.ok(t.cost>0&&t.slip>0&&t.qty!==0)
+          fills++
         }
       }
+      assert.equal(fills,d.fills)
       assert.equal(count,alive.size)
       if(r){
         assert.ok(alive.delete(d.death.id))
-        assert.ok(Math.abs(min-d.death.pnl)<1e-7)
         assert.equal(d.share,d.death.estate/alive.size)
       }
-      assert.ok(Math.abs(sum-1e6-d.gross+d.cost+d.finance)<1e-6)
+      assert.ok(Math.abs(sum-1e6-d.gross+d.cost+d.finance-d.badDebt)<1e-6)
     }
     assert.deepEqual([...alive],[champion])
   })
@@ -97,24 +98,14 @@ test('invalid and duplicate arenas fail in the CLI and HTTP service',async t=>{
   assert.equal((await fetch(base+'/replay?arena=BTC&arena=ETH')).status,400)
 })
 
-test('exact single-market ties remove just the smallest tied ID',()=>{
-  let tied
-  const {rounds}=run({arena:'BTC',n:200,policy:()=>[['BTC',1]],onRound(rows,r){
-    if(r===2){
-      const min=Math.min(...rows.map(a=>a.pnl))
-      tied=rows.filter(a=>a.pnl===min).map(a=>a.id)
-    }
-    if(r===3){
-      assert.equal(rows.length,199)
-      for(const id of tied)assert.equal(rows.some(a=>a.id===id),id!==Math.min(...tied))
-    }
-  }})
-  assert.ok(tied.length>1)
-  assert.equal(rounds[1].death.id,Math.min(...tied))
+test('exact idle ties resolve by cumulative trading profit then numeric ID',()=>{
+  const {rounds}=run({arena:'BTC',n:10,policy:()=>[]})
+  assert.deepEqual(rounds.slice(1).map(r=>r.death.id),[0,1,2,3,4,5,6,7,8])
+  assert.ok(rounds.slice(1).every(r=>r.death.reason==='idle'))
 })
 
-test('default whole market matches the frozen-strategy benchmark',()=>{
+test('default whole market matches the predeclared carry-strategy run',()=>{
   const {agents,champion,rounds}=run()
-  assert.equal(agents[champion].name,'Silver Ridge')
-  assert.ok(Math.abs(rounds.at(-1).total-466747.12429621327)<1e-6)
+  assert.equal(agents[champion].name,'Royal Crest')
+  assert.ok(Math.abs(rounds.at(-1).total-897294.43776309)<1e-6)
 })

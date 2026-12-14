@@ -42,82 +42,120 @@ export function fill(m,mid,qty,volume){
   const fee=Math.abs(qty)*price*(m.cls==='crypto'?4:.5)/1e4
   return {price,slip,spread,fee,cost:spread+slip+fee}
 }
-export function execute(m,b,volume,budget,lev,side){
-  const qty=budget*lev*side/b.o
-  const entry=fill(m,b.o,qty,volume)
-  // Isolated collateral. Solve |q|P = 2.2 * (collateral - costs + q(P - open)).
-  const stop=(budget-entry.cost-qty*b.o)/(Math.abs(qty)/2.2-qty)
-  const call=side>0?b.l<=stop:b.h>=stop
-  const mid=call?stop:b.c
-  const exit=fill(m,mid,-qty,volume)
-  const finance=budget*((side<0?lev*.05:0)+Math.max(0,lev-1)*.08)/8760
-  return {qty,entry,exit,call,finance,gross:qty*(mid-b.o),cost:entry.cost+exit.cost}
+import {account,advance,rebalance,liquidate,score,compareRisk} from './portfolio.js'
+
+// Group simultaneous prints so a portfolio never sees a partially updated market.
+// At a shared timestamp the prior close precedes the new open.
+function clock(markets){
+  const cursors=markets.map(m=>m.bars.findIndex(b=>b.t>=start))
+  let prices=markets.map((m,i)=>m.bars[cursors[i]-1].c)
+  let volumes=markets.map((m,i)=>m.bars[cursors[i]-1].v)
+  let last=start
+  return ({bars,end})=>{
+    const pending=new Map()
+    function add(time,isOpen,i,b){
+      const key=2*time+Number(isOpen)
+      if(!pending.has(key))pending.set(key,{time,isOpen,updates:new Map()})
+      pending.get(key).updates.set(i,b)
+    }
+    markets.forEach((m,i)=>{
+      let b
+      while((b=m.bars[cursors[i]])&&b.t+3600<=end){
+        // A non-selected bar crossing a settlement is marked at its close only.
+        if(b.t>=last)add(b.t,true,i,b)
+        add(b.t+3600,false,i,b)
+        cursors[i]++
+      }
+    })
+    return [...pending.values()].sort((a,b)=>a.time-b.time||a.isOpen-b.isOpen).map(({time,isOpen,updates})=>{
+      const previous=prices,seconds=time-last
+      last=time
+      prices=prices.slice()
+      const order=new Set()
+      if(!isOpen)volumes=volumes.slice()
+      for(const [i,b] of updates){
+        prices[i]=isOpen?b.o:b.c
+        if(!isOpen)volumes[i]=b.v
+        else if(b===bars[i])order.add(i)
+      }
+      return {time,seconds,prices,previous,volumes,updated:updates,order:order.size?order:null,final:time===end}
+    })
+  }
 }
+
 export function run({arena='all',markets=load(arena),seed='atlas-26',n=1000,policy=decide,onRound=()=>{}}={}){
   if(n<2||n>1000||!Number.isInteger(n))throw Error('Invalid population')
   const allowed=new Set(arenaFor(arena).symbols)
   if(markets.length!==allowed.size||!markets.every(m=>allowed.delete(m.sym)))throw Error('Arena data mismatch')
-  const schedule=windows(markets,n)
-  // Clamp to the warm-up cutoff even if the first eligible session starts later.
-  const cutoff=Math.min(start,schedule[0].time)
+  const schedule=windows(markets,n),events=clock(markets)
+  const drafts=population(seed,markets,n)
+  const depth=Math.max(...drafts.flatMap(a=>Object.values(a.lookbacks)))+1
   const warmup=Object.fromEntries(markets.map(({sym,bars})=>
-    [sym,bars.filter(b=>b.t+3600<=cutoff).slice(-96)]))
-  const {agents,fingerprints}=lockStrategies(population(seed,markets,n),warmup)
+    [sym,bars.filter(b=>b.t+3600<=start).slice(-depth)]))
+  const {agents,fingerprints}=lockStrategies(drafts,warmup)
   const inputs=policy===decide?agents:agents.map(policyView)
   const rounds=[]
-  let living=agents.map((a,id)=>({id,equity:1000,cost:0,finance:0}))
+  const accounts=agents.map((_,id)=>account(id))
+  let living=accounts
   const symbols=markets.map(({bars,...info})=>info)
   const idx=Object.fromEntries(markets.map((m,i)=>[m.sym,i]))
   const cursors=markets.map(()=>0)
-  let gross=0,cost=0,finance=0,maxDrift=0,calls=0,fills=0
-  for(const {time,end,bars} of schedule){
+  const ledger={gross:0,cost:0,finance:0,badDebt:0,calls:0,fills:0}
+  let maxDrift=0
+  for(const window of schedule){
+    const {time,end,bars}=window,round=rounds.length+1
     const history={},open={}
     markets.forEach(({sym,bars:all},i)=>{
       while(all[cursors[i]]?.t+3600<=time)cursors[i]++
-      history[sym]=all.slice(cursors[i]-96,cursors[i])
+      history[sym]=all.slice(Math.max(0,cursors[i]-depth),cursors[i])
       open[sym]=bars[i].t
     })
-    const frame={history,open}
+    const frame={history,open,round,time}
+    const ctx={round,markets,agents,ledger,fill}
+    const ticks=events(window),settle=ticks.at(-1)
     let loser
     for(const a of living){
-      const profile=agents[a.id], orders=policy(inputs[a.id],frame)
-      if(!(Math.abs(orders.reduce((v,[,w])=>v+Math.abs(w),0)-1)<1e-9)||
-        new Set(orders.map(([s])=>s)).size!==orders.length)throw Error('Exposure required')
-      a.pnl=0
-      a.legs=orders.map(([sym,w])=>{
-        if(!Object.hasOwn(idx,sym))throw Error('Order outside arena')
-        if(!profile.symbols.includes(sym))throw Error('Order outside locked markets')
-        const i=idx[sym]
-        const leg=execute(markets[i],bars[i],history[sym].at(-1).v,a.equity*Math.abs(w),profile.leverage,Math.sign(w))
-        gross+=leg.gross;cost+=leg.cost;finance+=leg.finance
-        calls+=Number(leg.call);fills+=2
-        a.cost+=leg.cost;a.finance+=leg.finance
-        a.pnl+=leg.gross-leg.cost-leg.finance
-        return {i,...leg}
-      })
-      a.equity+=a.pnl
-      if(!(a.equity>0))throw Error('Insolvency')
-      if(!loser||a.pnl<loser.pnl||(a.pnl===loser.pnl&&a.id<loser.id))loser=a
+      const profile=agents[a.id]
+      a.startEquity=a.equity
+      a.trades=[]
+      a.called=false
+      a.targets=null
+      const due=(round-1)%profile.cadence===0
+      for(const tick of ticks){
+        if(due&&tick.time===time&&tick.order&&!a.called&&!a.bankrupt){
+          a.targets=rebalance(a,profile,policy(inputs[a.id],frame),idx)
+        }
+        advance(a,tick,ctx)
+      }
+      score(a)
+      if(!loser||compareRisk(a,loser)<0)loser=a
     }
     const previous=living
     let death=null,share=0
-    if(rounds.length){
+    if(round>1){
+      const reason=loser.bankrupt?'bankrupt':loser.idle?'idle':'worst performer'
+      liquidate(loser,'death',settle,ctx)
+      loser.profit=loser.gross-loser.cost-loser.finance
+      loser.pnl=loser.equity-loser.startEquity
       living=living.filter(a=>a!==loser)
       share=loser.equity/living.length
-      for(const a of living)a.equity+=share
-      const worst=loser.legs.reduce((x,y)=>x.gross-x.cost-x.finance<=y.gross-y.cost-y.finance?x:y)
-      death={id:loser.id,pnl:loser.pnl,estate:loser.equity,reason:
-        (worst.call?'Margin call · ':'')+(worst.qty>0?'Long ':'Short ')+markets[worst.i].sym+
-        (worst.gross>=0?' · costs / relative rank':'')}
+      for(const a of living){
+        a.cash+=share
+        a.equity+=share
+      }
+      death={id:loser.id,pnl:loser.pnl,estate:loser.equity,reason:loser.bankrupt?'bankrupt':reason,
+        trailing:loser.trailing,average:loser.average}
     }
-    const total=living.reduce((s,a)=>s+a.equity,0),drift=total-(1000*n+gross-cost-finance)
+    const total=living.reduce((s,a)=>s+a.equity,0)
+    const drift=total-(1000*n+ledger.gross-ledger.cost-ledger.finance+ledger.badDebt)
     maxDrift=Math.max(maxDrift,Math.abs(drift))
     if(!(maxDrift<1e-5))throw Error('Ledger drift '+drift)
-    rounds.push({time,end,open:markets.map(m=>open[m.sym]),prices:bars.map(b=>b.c),death,share,total,drift,gross,cost,finance,calls,fills})
-    onRound(previous,rounds.length)
+    rounds.push({time,end,open:bars.map(b=>b.t),prices:settle.prices,death,share,total,drift,...ledger})
+    onRound(previous,round)
   }
   verifyStrategies(agents,fingerprints)
   if(inputs!==agents)verifyStrategies(inputs,fingerprints)
-  return {arena,agents,symbols,seed,rounds,maxDrift,champion:living[0].id,
+  const positive={gross:accounts.filter(a=>a.gross>0).length,net:accounts.filter(a=>a.profit>0).length}
+  return {arena,agents,symbols,seed,rounds,maxDrift,champion:living[0].id,positive,
     strategyFreeze:{version:freezeVersion,fingerprints}}
 }

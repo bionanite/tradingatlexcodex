@@ -48,39 +48,43 @@ export function population(seed, markets, n) {
   const single=markets.length===1
   const families=single?solo:types
   const mixed=markets.some(m=>m.cls==='crypto')&&markets.some(m=>m.cls!=='crypto')
+  const day=m=>m.cls==='crypto'?24:7
+  const roundsPerDay=mixed?5:day(markets[0])
   const seen=new Set(), agents=[]
   while(agents.length<n) {
     const type=pick(Object.keys(families))
-    // Preserve the original whole-market random draw sequence.
     const group=!mixed?'all':type==='Pairs'?pick(['crypto','us']):pick(['crypto','equity','etf','us','all','all'])
     const pool=markets.filter(m=>group==='all'||(group==='us'?m.cls!=='crypto':m.cls===group))
     const symbols=shuffle(pool.map(m=>m.sym)).slice(0,type==='Pairs'?2:type==='Parity'?3:3+Math.floor(rand()*9))
-    const min=single&&type==='Session'&&markets[0].cls==='crypto'?24:8
-    const period=min+Math.floor(rand()*(95-min)), leverage=(65+Math.floor(rand()*136))/100
-    const key=JSON.stringify([type,[...symbols].sort(),period,leverage])
-    if(seen.has(key)) continue
+    const period=3+Math.floor(rand()*18), leverage=(65+Math.floor(rand()*136))/100
+    const cadence=roundsPerDay+Math.floor(rand()*(2*roundsPerDay+1))
+    const band=(3+Math.floor(rand()*8))/100
+    const lookbacks=Object.fromEntries(symbols.map(sym=>[sym,period*day(pool.find(m=>m.sym===sym))]))
+    const key=JSON.stringify([type,[...symbols].sort(),period,leverage,cadence,band])
+    if(seen.has(key))continue
     seen.add(key)
-    agents.push({name:names.pop(),type,symbols,period,leverage,
-      description:families[type]+' using a '+period+'-bar window and '+leverage.toFixed(2)+'× gross exposure.'})
+    agents.push({name:names.pop(),type,symbols,period,leverage,cadence,band,lookbacks,
+      description:families[type]+' using a '+period+'-day window.'})
   }
   return agents
 }
 
 // One choice for the entire watchlist, before any policy sees the first frame.
 export function chooseMode(profile,history){
-  const {symbols,period}=profile
+  const {symbols,period,lookbacks}=profile
   const threshold=0.32
   let efficiency=0
   for(const sym of symbols){
-    const bars=history[sym]
+    const bars=history[sym],n=lookbacks[sym]
+    if(bars.length<=n)continue
     let path=0
-    for(let i=1;i<=period;i++)path+=Math.abs(bars.at(-i).c-bars.at(-i-1).c)
-    if(path)efficiency+=Math.abs(bars.at(-1).c-bars.at(-period-1).c)/path
+    for(let i=1;i<=n;i++)path+=Math.abs(bars.at(-i).c-bars.at(-i-1).c)
+    if(path)efficiency+=Math.abs(bars.at(-1).c-bars.at(-n-1).c)/path
   }
   const mode=efficiency/symbols.length>threshold?'trend-following':'mean-reversion'
   const rule=mode==='trend-following'?'Follows the largest absolute return':'Fades the largest standardized deviation from the mean'
   return {...profile,mode,threshold,
-    description:'Adaptive locked to '+mode+'. '+rule+' over '+period+' bars.'}
+    description:'Adaptive locked to '+mode+'. '+rule+' over '+period+' days.'}
 }
 
 function stats(bars,n,hour) {
@@ -103,16 +107,18 @@ function stats(bars,n,hour) {
 
 // The only inputs are a generated profile and closed history. Output signed gross fractions.
 export function decide(a,{history,open}) {
-  const s=a.symbols, n=a.period
+  const s=a.symbols
+  if(s.some(sym=>history[sym].length<=a.lookbacks[sym]))return []
   if(a.type==='Pairs'){
-    const x=history[s[0]], y=history[s[1]]
+    const x=history[s[0]], y=history[s[1]], n=a.lookbacks[s[0]]
     const ratio=i=>Math.log(x.at(-i).c/y.at(-i).c)
     let mean=0
     for(let i=1;i<=n;i++)mean+=ratio(i)/n
+    if(ratio(1)===mean)return []
     const w=ratio(1)>mean?-.5:.5
     return [[s[0],w],[s[1],-w]]
   }
-  const rows=s.map(sym=>[sym,stats(history[sym],n,Math.floor(open[sym]/3600)%24)])
+  const rows=s.map(sym=>[sym,stats(history[sym],a.lookbacks[sym],Math.floor(open[sym]/3600)%24)])
   if(a.type==='Parity'){
     const weights=rows.slice(0,3).map(([,r])=>1/r.Parity),total=weights.reduce((a,b)=>a+b)
     return weights.map((w,i)=>[s[i],w/total])
@@ -128,5 +134,5 @@ export function decide(a,{history,open}) {
   if(a.type==='Rotation')return [[rows[0][0],.5],[rows.at(-1)[0],-.5]]
   const [sym,r]=rows[0]
   const value=a.type==='Volatility'?r.last:a.type==='Defensive'?r.Trend:r[signal]
-  return [[sym,Math.sign(value)||1]]
+  return value===0?[]:[[sym,Math.sign(value)]]
 }
