@@ -197,3 +197,11 @@ a:hover{text-decoration:underline}
   #start{font-size:13px;padding:0 10px}.summary.card{padding-inline:10px}
 }
 @media(max-width:370px){#start span{display:none}#whole svg{display:none!important}}
+
+/* Strategy lock */
+.lockNote{display:flex;align-items:center;gap:7px;color:var(--green);font-size:13px;font-weight:600}
+.intro .lockNote{margin-top:12px}
+.locked{margin:18px 0 10px;padding:15px 16px;border:1px solid var(--border);border-radius:12px;background:var(--soft);line-height:1.5}
+.locked h3{margin:10px 0 2px}
+.locked p{font-size:13px;margin:5px 0}
+.locked small{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}

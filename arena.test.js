@@ -113,8 +113,8 @@ test('exact single-market ties remove just the smallest tied ID',()=>{
   assert.equal(rounds[1].death.id,Math.min(...tied))
 })
 
-test('default whole market keeps the original seeded result',()=>{
+test('default whole market matches the frozen-strategy benchmark',()=>{
   const {agents,champion,rounds}=run()
   assert.equal(agents[champion].name,'Silver Ridge')
-  assert.ok(Math.abs(rounds.at(-1).total-469725.9899072376)<1e-6)
+  assert.ok(Math.abs(rounds.at(-1).total-466747.12429621327)<1e-6)
 })

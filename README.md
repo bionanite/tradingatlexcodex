@@ -47,7 +47,33 @@ While serving, run `node verify.js` for the whole market or `node verify.js TSLA
 
 Each round requires trading. Agents target 65–200% of starting round equity as gross notional. Signed portfolio weights must have absolute sum one, with distinct symbols. Positions expire each round. This makes liquidation unambiguous and creates substantial turnover. Inheritance can dominate performance, so the agent view separates net trading P&L from transfers. The grid shows net return before the transfer, with color breaks at ±0.2% and ±1%. The outlined cross is the current death. The death log identifies the largest detractor, or the weakest leg in a positive round.
 
-### Agents and timing
+## Strategy freeze
+
+Before the first order, every agent locks one strategy for its entire lifetime. The lock covers the family, ordered market list, lookback, leverage and all other profile fields, including the Adaptive mode and its selection threshold. Prices can change a signal, position direction, size or which eligible market wins a ranking. They cannot change the rule. Each detail dialog shows **Strategy locked at start**, the parameters and the first 12 characters of the verified fingerprint.
+
+### How the lock works
+
+- The engine resolves every mode before calling any policy. It recursively freezes the roster, profiles and nested arrays with `Object.freeze`. Custom policies receive frozen read-only views with write traps, so even non-strict assignments and `Reflect.set` throw a `TypeError`. Orders outside the agent's locked markets are rejected. Policy hooks remain trusted code responsible for implementing their declared rule.
+- `freeze.js` computes a SHA-256 fingerprint of each complete JSON profile at startup. Symbol order matters because it breaks ranking ties. After the last settlement the engine recomputes and checks every fingerprint, including eliminated agents and any policy views. A mismatch aborts the run. The server rechecks fingerprints before serving a book. It regenerates older, unversioned CLI replays in memory using their original seed.
+- `freeze.test.js` captures a fresh fingerprint on every policy call for all 1,000 agents in whole market and BTC. It checks the number of calls through elimination or victory, compares Adaptive orders with the selected rule, changes future prices and volume, and attempts profile mutations. The agent endpoint returns the full profile and fingerprint at any replay round.
+
+### The two rule changes
+
+**Adaptive** makes one decision for all its markets using only bars closed by the first decision and no later than 00:00 UTC on January 1, 2026. For each symbol it divides the absolute net close change over the lookback by the sum of absolute close-to-close changes. A flat path scores zero. It averages these ratios equally. Above 0.32 it locks to trend-following, ranking absolute returns and following the strongest. Otherwise it locks to mean-reversion, fading the largest standardized deviation. On `main` it recomputed the choice per symbol every round. With the default seed, 11 whole-market agents chose trend-following and 64 chose mean-reversion.
+
+**Session** always scores the average open-to-close return for the upcoming UTC hour within the lookback. Missing hours score zero. The strongest absolute score wins, ties retain the locked symbol order and a zero signal goes long under the existing mandatory-exposure rule. This removes the trend fallback on `main`. The other 11 families retain their trading rules.
+
+### Default-seed comparison
+
+All values are final pool balances in USDT. The changed orders affect costs, eliminations and subsequent transfers. The regression test in `arena.test.js` now pins the whole-market result on `strategyfreeze` to Silver Ridge and 466747.12429621327 USDT.
+
+| Arena | `main` champion | `main` pool | `strategyfreeze` champion | Frozen pool |
+| --- | --- | ---: | --- | ---: |
+| Whole market | Silver Ridge | 469,725.99 | Silver Ridge | 466,747.12 |
+| BTC | Solar River | 385,357.53 | Jade Falcon | 384,828.19 |
+| TSLA | Nova Crane | 657,952.91 | Quartz Orbit | 664,126.75 |
+
+## Agents and timing
 
 Every arena uses unique names and unique combinations of family, sorted symbol set, lookback and leverage. Lookbacks span 8–94 bars. Single-coin Session uses at least 24 bars to observe the upcoming hour. The engine loads only the selected price series, supplies only those histories and opening times to policies, and rejects out-of-arena orders.
 
@@ -59,9 +85,9 @@ Whole market and all four classes use 13 families. Single instruments keep seven
 | Momentum | Sign of the lookback return |
 | Reversion | Fade the deviation from the mean |
 | Breakout | Which side of the previous range midpoint the close occupies |
-| Session | Bias at the upcoming UTC hour, with a trend fallback |
+| Session | Bias at the upcoming UTC hour, scoring missing hours as zero |
 | Contrarian | Fade the majority direction of recent bars |
-| Adaptive | Follow efficient trends and fade noisy moves |
+| Adaptive | Follow returns or fade mean deviations according to the locked December mode |
 
 Single-instrument arenas omit Rotation, Pairs and Parity because they require multiple legs. They also omit Volatility, Volume and Defensive because their selection rules collapse to a last-move or trend signal on one series. Distinct configurations can still agree on individual trades.
 

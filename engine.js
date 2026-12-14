@@ -1,5 +1,6 @@
 import {arenaFor} from './public/arenas.js'
 import {readFileSync} from 'node:fs'
+import {freezeVersion,lockStrategies,policyView,verifyStrategies} from './freeze.js'
 import {population,decide} from './strategies.js'
 export const start=Date.UTC(2026,0,1)/1000
 export function load(arena='all'){
@@ -56,13 +57,20 @@ export function run({arena='all',markets=load(arena),seed='atlas-26',n=1000,poli
   if(n<2||n>1000||!Number.isInteger(n))throw Error('Invalid population')
   const allowed=new Set(arenaFor(arena).symbols)
   if(markets.length!==allowed.size||!markets.every(m=>allowed.delete(m.sym)))throw Error('Arena data mismatch')
-  const agents=population(seed,markets,n), rounds=[]
+  const schedule=windows(markets,n)
+  // Clamp to the warm-up cutoff even if the first eligible session starts later.
+  const cutoff=Math.min(start,schedule[0].time)
+  const warmup=Object.fromEntries(markets.map(({sym,bars})=>
+    [sym,bars.filter(b=>b.t+3600<=cutoff).slice(-96)]))
+  const {agents,fingerprints}=lockStrategies(population(seed,markets,n),warmup)
+  const inputs=policy===decide?agents:agents.map(policyView)
+  const rounds=[]
   let living=agents.map((a,id)=>({id,equity:1000,cost:0,finance:0}))
   const symbols=markets.map(({bars,...info})=>info)
   const idx=Object.fromEntries(markets.map((m,i)=>[m.sym,i]))
   const cursors=markets.map(()=>0)
   let gross=0,cost=0,finance=0,maxDrift=0,calls=0,fills=0
-  for(const {time,end,bars} of windows(markets,n)){
+  for(const {time,end,bars} of schedule){
     const history={},open={}
     markets.forEach(({sym,bars:all},i)=>{
       while(all[cursors[i]]?.t+3600<=time)cursors[i]++
@@ -72,12 +80,13 @@ export function run({arena='all',markets=load(arena),seed='atlas-26',n=1000,poli
     const frame={history,open}
     let loser
     for(const a of living){
-      const profile=agents[a.id], orders=policy(profile,frame)
+      const profile=agents[a.id], orders=policy(inputs[a.id],frame)
       if(!(Math.abs(orders.reduce((v,[,w])=>v+Math.abs(w),0)-1)<1e-9)||
         new Set(orders.map(([s])=>s)).size!==orders.length)throw Error('Exposure required')
       a.pnl=0
       a.legs=orders.map(([sym,w])=>{
         if(!Object.hasOwn(idx,sym))throw Error('Order outside arena')
+        if(!profile.symbols.includes(sym))throw Error('Order outside locked markets')
         const i=idx[sym]
         const leg=execute(markets[i],bars[i],history[sym].at(-1).v,a.equity*Math.abs(w),profile.leverage,Math.sign(w))
         gross+=leg.gross;cost+=leg.cost;finance+=leg.finance
@@ -107,5 +116,8 @@ export function run({arena='all',markets=load(arena),seed='atlas-26',n=1000,poli
     rounds.push({time,end,open:markets.map(m=>open[m.sym]),prices:bars.map(b=>b.c),death,share,total,drift,gross,cost,finance,calls,fills})
     onRound(previous,rounds.length)
   }
-  return {arena,agents,symbols,seed,rounds,maxDrift,champion:living[0].id}
+  verifyStrategies(agents,fingerprints)
+  if(inputs!==agents)verifyStrategies(inputs,fingerprints)
+  return {arena,agents,symbols,seed,rounds,maxDrift,champion:living[0].id,
+    strategyFreeze:{version:freezeVersion,fingerprints}}
 }

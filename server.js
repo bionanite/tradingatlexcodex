@@ -2,6 +2,7 @@ import {createServer} from 'node:http'
 import {readFileSync,existsSync} from 'node:fs'
 import {gzipSync} from 'node:zlib'
 import {Worker} from 'node:worker_threads'
+import {freezeVersion,verifyStrategies} from './freeze.js'
 import {arenas} from './public/arenas.js'
 
 const files=new Map([
@@ -11,7 +12,9 @@ const files=new Map([
 ])
 
 function prepare(manifest,book){
-  const {offsets,agents,rounds}=manifest
+  const {offsets,agents,rounds,strategyFreeze}=manifest
+  if(strategyFreeze?.version!==freezeVersion)throw Error('Outdated strategy version')
+  verifyStrategies(agents,strategyFreeze.fingerprints)
   if(offsets.at(-1)!==book.length)throw Error('Incomplete replay')
   const index=agents.map(()=>[])
   for(let r=1;r<offsets.length;r++){
@@ -38,7 +41,7 @@ function prepare(manifest,book){
   }
   function agent(id,r){
     const points=index[id].slice(0,r)
-    return {curve:points.map(p=>book.readDoubleLE(p+2)),recent:points.slice(-6).map(row)}
+    return {profile:agents[id],fingerprint:strategyFreeze.fingerprints[id],curve:points.map(p=>book.readDoubleLE(p+2)),recent:points.slice(-6).map(row)}
   }
   const json=Buffer.from(JSON.stringify(manifest))
   return {json,zipped:gzipSync(json),round,agent}
@@ -46,12 +49,17 @@ function prepare(manifest,book){
 
 // The CLI owns one optional on-disk replay. HTTP requests never write to disk.
 function generate(arena){
+  let seed
   if(existsSync('replay/index.json')&&existsSync('replay/book.bin')){
     const manifest=JSON.parse(readFileSync('replay/index.json'))
-    if(manifest.arena===arena)return prepare(manifest,readFileSync('replay/book.bin'))
+    if(manifest.arena===arena){
+      if(manifest.strategyFreeze?.version===freezeVersion)return prepare(manifest,readFileSync('replay/book.bin'))
+      // An old CLI book may predate locked strategies. Rebuild with the same seed.
+      seed=manifest.seed
+    }
   }
   return new Promise((resolve,reject)=>{
-    const worker=new Worker(new URL('./book.js',import.meta.url),{workerData:{arena}})
+    const worker=new Worker(new URL('./book.js',import.meta.url),{workerData:{arena,seed}})
     worker.once('error',reject)
     worker.once('exit',code=>reject(Error('Worker exited before replay delivery: '+code)))
     worker.once('message',resolve)

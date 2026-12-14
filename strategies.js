@@ -18,11 +18,11 @@ const types = {
   Breakout: 'Trades the strongest push toward or beyond the prior range',
   Rotation: 'Buys the strongest return and shorts the weakest',
   Volatility: 'Follows the latest move in the most volatile market',
-  Session: 'Follows the strongest historical bias at the upcoming UTC hour',
+  Session: 'Follows the strongest bias at the upcoming UTC hour, scoring missing hours as zero',
   Pairs: 'Fades the log price ratio of two markets',
   Parity: 'Buys three markets in inverse proportion to volatility',
   Contrarian: 'Fades the most extreme streak of up or down bars',
-  Adaptive: 'Follows efficient trends and fades noisy deviations',
+  Adaptive: 'Chooses a direction rule from December price efficiency',
   Volume: 'Follows the largest volume-weighted price impulse',
   Defensive: 'Follows the trend of the lowest volatility market'
 }
@@ -31,7 +31,7 @@ const solo = {
   Momentum:'Follows the sign of the trailing return',
   Reversion:'Fades the deviation from the moving average',
   Breakout:'Trades the side of the prior high-low midpoint occupied by the latest close',
-  Session:'Follows average returns at the upcoming UTC hour, falling back to trend if absent',
+  Session:'Follows average returns at the upcoming UTC hour, scoring missing hours as zero',
   Contrarian:'Trades against the majority of up or down bars',
   Adaptive:types.Adaptive
 }
@@ -66,12 +66,29 @@ export function population(seed, markets, n) {
   return agents
 }
 
+// One choice for the entire watchlist, before any policy sees the first frame.
+export function chooseMode(profile,history){
+  const {symbols,period}=profile
+  const threshold=0.32
+  let efficiency=0
+  for(const sym of symbols){
+    const bars=history[sym]
+    let path=0
+    for(let i=1;i<=period;i++)path+=Math.abs(bars.at(-i).c-bars.at(-i-1).c)
+    if(path)efficiency+=Math.abs(bars.at(-1).c-bars.at(-period-1).c)/path
+  }
+  const mode=efficiency/symbols.length>threshold?'trend-following':'mean-reversion'
+  const rule=mode==='trend-following'?'Follows the largest absolute return':'Fades the largest standardized deviation from the mean'
+  return {...profile,mode,threshold,
+    description:'Adaptive locked to '+mode+'. '+rule+' over '+period+' bars.'}
+}
+
 function stats(bars,n,hour) {
   const p=bars.at(-1).c, prev=bars.at(-2).c, start=bars.at(-n-1).c
-  let sum=0,sq=0,fast=0,vol=0,path=0,sign=0,session=0,count=0,high=-Infinity,low=Infinity,volume=0
+  let sum=0,sq=0,fast=0,vol=0,sign=0,session=0,count=0,high=-Infinity,low=Infinity,volume=0
   for(let i=1;i<=n;i++){
     const b=bars.at(-i), prior=bars.at(-i-1), r=b.c/prior.c-1
-    sum+=b.c; sq+=b.c*b.c; vol+=r*r; path+=Math.abs(b.c-prior.c); sign+=Math.sign(r)
+    sum+=b.c; sq+=b.c*b.c; vol+=r*r; sign+=Math.sign(r)
     if(i<=Math.floor(n/4)) fast+=b.c
     if(Math.floor(b.t/3600)%24===hour){session+=b.c/b.o-1;count++}
     high=Math.max(high,prior.h);low=Math.min(low,prior.l);volume+=prior.v
@@ -79,8 +96,8 @@ function stats(bars,n,hour) {
   const mean=sum/n,trend=fast/Math.floor(n/4)/mean-1,mom=p/start-1
   const z=(p-mean)/Math.sqrt(Math.max(1e-16,sq/n-mean*mean)),risk=Math.sqrt(vol/n)+1e-8
   return {Trend:trend,Momentum:mom,Reversion:-z,Breakout:(2*p-high-low)/(high-low||1),
-    Rotation:mom,Volatility:risk,Session:count?session/count:trend,Parity:risk,
-    Contrarian:-sign,Adaptive:Math.abs(p-start)>0.32*path?mom:-z,
+    Rotation:mom,Volatility:risk,Session:count?session/count:0,Parity:risk,
+    Contrarian:-sign,
     Volume:(p/prev-1)*bars.at(-1).v*n/(volume||1),Defensive:1/risk,last:p-prev}
 }
 
@@ -100,10 +117,16 @@ export function decide(a,{history,open}) {
     const weights=rows.slice(0,3).map(([,r])=>1/r.Parity),total=weights.reduce((a,b)=>a+b)
     return weights.map((w,i)=>[s[i],w/total])
   }
-  const score=r=>a.type==='Rotation'?r[1].Rotation:Math.abs(r[1][a.type])
+  let signal=a.type
+  if(signal==='Adaptive'){
+    if(a.mode==='trend-following')signal='Momentum'
+    else if(a.mode==='mean-reversion')signal='Reversion'
+    else throw Error('Adaptive mode must be locked before trading')
+  }
+  const score=r=>signal==='Rotation'?r[1].Rotation:Math.abs(r[1][signal])
   rows.sort((a,b)=>score(b)-score(a))
   if(a.type==='Rotation')return [[rows[0][0],.5],[rows.at(-1)[0],-.5]]
   const [sym,r]=rows[0]
-  const value=a.type==='Volatility'?r.last:a.type==='Defensive'?r.Trend:r[a.type]
+  const value=a.type==='Volatility'?r.last:a.type==='Defensive'?r.Trend:r[signal]
   return [[sym,Math.sign(value)||1]]
 }

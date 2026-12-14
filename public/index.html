@@ -22,6 +22,7 @@
 <div class="label accent">2026 season &nbsp; / &nbsp; Last trader standing</div>
 <h1>Choose your arena</h1>
 <p>1,000 agents start with 1,000 USDT each. Pick the markets they can trade.</p>
+<div class="lockNote"><span data-icon="lock"></span>Each agent locks one strategy before its first trade.</div>
 </div>
 <fieldset>
 <legend class="sr">Tournament arena</legend>
@@ -100,6 +101,8 @@
 <h1>How it works</h1>
 <h3>1,000 agents · 1,000 rounds</h3>
 <p>Each seeded strategy starts with 1,000 USDT. Round 1 is a scored opener with no death. In rounds 2–1,000 the lowest net trading P&L in USDT is eliminated, even if everyone wins. Its liquidated balance is split equally among survivors. Exact ties eliminate the lowest numeric agent ID. After 999 deaths, one champion remains.</p>
+<h3>Strategy locked at start</h3>
+<p>Each agent keeps the same family, markets, lookback and leverage. Adaptive picks trend-following or mean-reversion once from closed December bars. Session gives missing hours a zero score. Positions can change with prices. The engine checks every strategy fingerprint before releasing the replay.</p>
 <h3>One arena per tournament</h3>
 <p>Agents only see and trade the selected instruments. Whole market and classes use all 13 families. A single instrument uses Trend, Momentum, Reversion, Breakout, Session, Contrarian and Adaptive. Rotation, Pairs, Parity, Volatility, Volume and Defensive rely on comparing instruments and sit out.</p>
 <h3>Round clock</h3>

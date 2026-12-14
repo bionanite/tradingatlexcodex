@@ -1,6 +1,7 @@
 import {launch} from './start.js'
 const $=id=>document.getElementById(id)
 const paths={
+  lock:'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
   info:'M12 11v5m0-9v.1 M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0',
   sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
   moon:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
@@ -211,14 +212,21 @@ document.addEventListener('click',async e=>{
   if(!target||!round)return
   const id=+target.dataset.id,a=agents[id]
   show('<p>Loading history…</p>')
-  const {curve,recent}=await load('/agent/'+id+'/'+round)
+  const {curve,recent,fingerprint}=await load('/agent/'+id+'/'+round)
   if(!modal.open)return
   const dead=deaths[id]<=round,stop=curve.length,last=recent.at(-1),d=rounds[stop-1]
   const gifts=inherited[stop-Number(dead)]
   const trades=recent.flatMap((row,j)=>row.legs.map(([i,call,q,p,x])=>[
     stop-recent.length+j+1,symbols[i].sym,(q>0?'Long':'Short')+(call?' · Call':''),Math.abs(q).toPrecision(4),price(p),price(x)])).reverse()
   show(`<h1>${a.name}</h1><p>Agent #${id}</p><b class="${dead?'down':'up'}">${dead?'Out · Round '+stop+' · '+d.death.reason+' · '+money(d.death.pnl):round===N?'Champion':'Alive · Rank '+(ranked.findIndex(r=>r.id===id)+1)}</b>
-    <h3>${a.type}</h3><p>${a.description}</p><p>${a.symbols.join(' · ')}</p>
+    <section class="locked">
+      <div class="lockNote">${icon('lock',16)}Strategy locked at start</div>
+      <h3>${a.type}${a.mode?' · '+a.mode:''}</h3>
+      <div>${a.period}-bar lookback · ${a.leverage.toFixed(2)}× leverage${a.mode?' · '+a.threshold+' efficiency threshold':''}</div>
+      <p>${a.symbols.join(' · ')}</p>
+      <small title="${fingerprint}">Verified fingerprint · ${fingerprint.slice(0,12)}</small>
+    </section>
+    <p>${a.description}</p>
     <h3>Equity · Rounds 1–${stop}</h3>${chart([1000,...curve])}
     ${stat(dead?'Estate transferred':'Current equity',money(last.equity))}
     ${stat('Inherited',money(gifts))}${stat('Trading P&L after costs',signed(last.equity-1000-gifts))}

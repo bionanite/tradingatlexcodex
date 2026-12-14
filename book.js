@@ -25,6 +25,6 @@ export function build(arena,seed){
 }
 
 if(parentPort){
-  const {manifest,book}=build(workerData.arena)
+  const {manifest,book}=build(workerData.arena,workerData.seed)
   parentPort.postMessage({manifest,bytes:book.buffer},[book.buffer])
 }

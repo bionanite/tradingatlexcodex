@@ -1,5 +1,6 @@
 // Run against the local server. Exercise client data flow without a browser or DOM library.
 import assert from 'node:assert/strict'
+import {fingerprint} from './freeze.js'
 import {arenas,arenaFor} from './public/arenas.js'
 import {readFileSync} from 'node:fs'
 const base='http://127.0.0.1:'+(process.env.PORT||3000)
@@ -27,6 +28,16 @@ assert.equal(repeat.headers.get('x-atlas-cache'),'hit')
 assert.equal((await repeat.json()).champion,book.champion)
 console.log(id,book.agents[book.champion].name,book.rounds.at(-1).total,book.maxDrift,response.headers.get('x-atlas-cache'))
 assert.equal(book.agents.length,1000)
+assert.deepEqual(book.strategyFreeze.fingerprints,book.agents.map(fingerprint))
+const adaptive=book.agents.findIndex(a=>a.type==='Adaptive')
+assert.ok(adaptive>=0)
+for(const round of [1,1000]){
+  const detail=await (await fetch('/agent/'+adaptive+'/'+round+query)).json()
+  assert.deepEqual(detail.profile,book.agents[adaptive])
+  assert.equal(detail.fingerprint,fingerprint(detail.profile))
+  assert.ok(detail.profile.description.includes(detail.profile.mode))
+}
+console.log('Adaptive detail verified',adaptive,book.agents[adaptive].mode)
 assert.equal(book.rounds.length,1000)
 const alive=new Set(book.agents.map((a,i)=>i))
 let fills=0
@@ -100,6 +111,12 @@ assert.match(feed.innerHTML,/Estate/)
 tabs[2].onclick()
 for(const sym of symbols)assert.ok(feed.innerHTML.includes('>'+sym+'<'))
 const inspect=async id=>document.click({target:{closest:()=>grid.children[id]}})
+await inspect(adaptive)
+assert.match(content.innerHTML,/Strategy locked at start/)
+for(const part of [book.agents[adaptive].mode,book.strategyFreeze.fingerprints[adaptive].slice(0,12)]){
+  assert.ok(content.innerHTML.includes(part))
+}
+modal.close()
 await inspect(book.rounds[1].death.id)
 assert.match(content.innerHTML,/Out · Round 2/)
 modal.close()
